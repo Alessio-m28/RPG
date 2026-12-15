@@ -2,10 +2,14 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0a0c1c" />
   <title>Arcane Realms — RPG 3D en monde ouvert</title>
   <meta name="description" content="Arcane Realms : RPG 3D fantasy en monde ouvert dans le navigateur. 7 régions, 20 styles de combat, 12 éléments magiques, 31 familles à collectionner." />
   <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./touch.css" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312142a'/%3E%3Ctext x='32' y='46' font-size='40' text-anchor='middle' fill='%23d9b45a'%3E✦%3C/text%3E%3C/svg%3E" />
   <script type="importmap">
   {
@@ -144,7 +148,7 @@
         </div>
         <div id="title-slot-summary" class="title-slot-summary"></div>
         <div class="title-foot">
-          <span>ZQSD + souris • 100 % navigateur • sauvegardes locales • fonctionne hors-ligne</span>
+          <span>ZQSD + souris ou tactile • 100 % navigateur • sauvegardes locales • fonctionne hors-ligne</span>
         </div>
       </div>
 
@@ -174,7 +178,7 @@
         <h1 class="loading-logo">ARCANE REALMS</h1>
         <div class="loading-bar"><div id="loading-fill"></div></div>
         <div id="loading-text">Chargement…</div>
-        <div class="loading-tip">Astuce : maintenir le clic gauche pour charger une attaque dévastatrice. Double-tapez une direction pour esquiver.</div>
+        <div class="loading-tip">Astuce : maintenir le clic gauche (ou le bouton Attaque) pour charger une attaque dévastatrice. Double-tapez une direction pour esquiver. Sur téléphone, un joystick et des boutons tactiles apparaissent automatiquement.</div>
       </div>
     </div>
   </div>
