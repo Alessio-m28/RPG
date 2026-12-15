@@ -1,0 +1,30 @@
+name: Import ARCANE REALMS
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[import-complete]')"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch game files from the app URL
+        run: |
+          set -euo pipefail
+          BASE="__BASE__"
+          FILES="index.html style.css src/audio/Audio.js src/combat/CombatStyles.js src/combat/CombatSystem.js src/core/Game.js src/core/Input.js src/core/PostFX.js src/core/Utils.js src/enemies/Bosses.js src/enemies/Enemy.js src/enemies/EnemyManager.js src/families/Families.js src/families/RollSystem.js src/inventory/Inventory.js src/inventory/Items.js src/magic/Elements.js src/magic/MagicSystem.js src/main.js src/player/CharacterModel.js src/player/Player.js src/quests/QuestSystem.js src/quests/QuestsData.js src/shaders/Shaders.js src/systems/FX.js src/systems/Progression.js src/systems/Save.js src/ui/Creation.js src/ui/MapView.js src/ui/Menus.js src/ui/UI.js src/vendor/postprocessing/EffectComposer.js src/vendor/postprocessing/MaskPass.js src/vendor/postprocessing/OutputPass.js src/vendor/postprocessing/Pass.js src/vendor/postprocessing/RenderPass.js src/vendor/postprocessing/ShaderPass.js src/vendor/postprocessing/UnrealBloomPass.js src/vendor/shaders/CopyShader.js src/vendor/shaders/LuminosityHighPassShader.js src/vendor/shaders/OutputShader.js src/vendor/shaders/VignetteShader.js src/vendor/three.module.js src/world/Regions.js src/world/Structures.js src/world/World.js"
+          for f in $FILES; do
+            mkdir -p "$(dirname "$f")"
+            curl -fsSL "$BASE/$f" -o "$f"
+          done
+          test "$(wc -l < style.css)" -gt 700
+      - name: Commit and push
+        run: |
+          rm -f .github/workflows/import.yml
+          git config user.name "Alessio-m28"
+          git config user.email "Alessio-m28@users.noreply.github.com"
+          git add -A
+          git commit -m "Add ARCANE REALMS game files [import-complete]"
+          git push
