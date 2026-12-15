@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arcane Realms — RPG 3D en monde ouvert</title>
+  <meta name="description" content="Arcane Realms : RPG 3D fantasy en monde ouvert dans le navigateur. 7 régions, 20 styles de combat, 12 éléments magiques, 31 familles à collectionner." />
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312142a'/%3E%3Ctext x='32' y='46' font-size='40' text-anchor='middle' fill='%23d9b45a'%3E✦%3C/text%3E%3C/svg%3E" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./src/vendor/three.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas" tabindex="0"></canvas>
+
+    <!-- ================= INTERFACE EN JEU ================= -->
+    <div id="hud" class="hidden">
+      <div id="hud-topleft">
+        <div id="region-info"><span id="region-name">Royaume d'Aetheria</span><span id="clock">08:00</span></div>
+        <div id="hud-fps" class="hidden">60 FPS</div>
+      </div>
+
+      <div id="boss-bar" class="hidden">
+        <div class="boss-head"><span id="boss-name"></span><span id="boss-phase"></span></div>
+        <div class="boss-hp"><div id="boss-hp-fill"></div></div>
+      </div>
+
+      <div id="minimap-wrap">
+        <canvas id="minimap" width="176" height="176"></canvas>
+        <div id="minimap-label"></div>
+      </div>
+
+      <div id="quest-tracker"></div>
+
+      <div id="hud-bottomleft">
+        <div id="buffs"></div>
+        <div id="notifications"></div>
+        <div id="vitals">
+          <div class="portrait"><span id="char-level">1</span></div>
+          <div class="bars">
+            <div class="bar hp"><div id="hp-fill"></div><div id="shield-fill"></div><span id="hp-text">100 / 100</span></div>
+            <div class="bar mp"><div id="mp-fill"></div><span id="mp-text">60 / 60</span></div>
+            <div class="bar sp"><div id="sp-fill"></div><span id="sp-text">100 / 100</span></div>
+            <div class="bar xp"><div id="xp-fill"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="hud-bottomright"><div id="skillbar"></div></div>
+
+      <div id="prompt" class="hidden"></div>
+      <div id="crosshair" class="hidden"></div>
+      <div id="damage-layer"></div>
+      <div id="region-banner" class="hidden"></div>
+      <div id="levelup-flash"></div>
+      <div id="hurt-vignette"></div>
+      <div id="autosave-indicator">Sauvegarde automatique…</div>
+    </div>
+
+    <!-- ================= DIALOGUE ================= -->
+    <div id="dialogue-box" class="hidden">
+      <div class="dialogue-head">
+        <span id="dialogue-name"></span>
+        <span id="dialogue-title"></span>
+      </div>
+      <div id="dialogue-lines"></div>
+      <div id="dialogue-options"></div>
+    </div>
+
+    <!-- ================= MENUS ================= -->
+    <div id="menu-root" class="hidden"></div>
+
+    <!-- ================= PAUSE ================= -->
+    <div id="pause-overlay" class="hidden">
+      <div class="pause-panel">
+        <div class="crest">✦</div>
+        <h2>Pause</h2>
+        <p class="pause-sub">Le temps est suspendu dans les Sept Royaumes.</p>
+        <div class="pause-buttons">
+          <button class="btn btn-primary btn-big" id="pause-resume">▶ Reprendre l'aventure</button>
+          <button class="btn" id="pause-save">💾 Sauvegarder</button>
+          <button class="btn" id="pause-settings">⚙️ Paramètres &amp; touches</button>
+          <button class="btn btn-danger" id="pause-title">⌂ Retour au menu principal</button>
+        </div>
+        <div class="pause-help">
+          <div><b>ZQSD</b> déplacement</div>
+          <div><b>Souris</b> caméra</div>
+          <div><b>Clic gauche</b> attaque / maintenir = chargée</div>
+          <div><b>Clic droit</b> garde / visée</div>
+          <div><b>Espace</b> saut • <b>Maj</b> sprint • <b>A</b> esquive</div>
+          <div><b>E / F</b> interaction / récolte rapide</div>
+          <div><b>1-4</b> compétences • <b>5</b> famille • <b>V</b> ultime de style • <b>R</b> ultime</div>
+          <div><b>6-9</b> sorts • <b>Tab</b> inventaire • <b>C</b> personnage • <b>B</b> roll • <b>J</b> journal • <b>M</b> carte</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= MORT ================= -->
+    <div id="death-overlay" class="hidden">
+      <div class="death-panel">
+        <div class="death-mark">☠</div>
+        <h2>Vous êtes tombé au combat</h2>
+        <p id="death-stats"></p>
+        <p class="death-sub">Les brumes vous ramènent au dernier sanctuaire visité. Votre progression est conservée.</p>
+        <div class="pause-buttons">
+          <button class="btn btn-primary btn-big" id="death-respawn">✦ Renaître au sanctuaire</button>
+          <button class="btn" id="death-title">⌂ Menu principal</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= VICTOIRE ================= -->
+    <div id="victory-overlay" class="hidden">
+      <div class="victory-panel">
+        <div class="victory-mark">✦</div>
+        <h2>Nyxar est vaincu !</h2>
+        <p class="victory-sub">L'Écho du Vide se dissipe. Les Sept Royaumes sont sauvés grâce à vous, héros d'Aetheria.</p>
+        <div id="victory-stats"></div>
+        <div class="pause-buttons">
+          <button class="btn btn-primary btn-big" id="victory-continue">Continuer l'aventure</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= ÉCRAN-TITRE ================= -->
+    <div id="title-screen" class="hidden">
+      <div class="title-vignette"></div>
+      <div class="title-content">
+        <div class="title-rune">✦ ✦ ✦</div>
+        <h1 class="title-logo">ARCANE <span>REALMS</span></h1>
+        <p class="title-sub">RPG 3D fantasy en monde ouvert</p>
+        <p class="title-tagline">Sept royaumes. Vingt voies d'armes. Douze éléments. Trente et une familles légendaires.</p>
+        <div class="title-buttons">
+          <button class="btn btn-primary btn-big" id="btn-new-game">⚔ Nouvelle partie</button>
+          <button class="btn btn-big" id="btn-continue">📜 Continuer</button>
+          <button class="btn btn-big hidden" id="btn-continue-quick"></button>
+          <button class="btn" id="btn-title-settings">⚙️ Paramètres</button>
+        </div>
+        <div id="title-slot-summary" class="title-slot-summary"></div>
+        <div class="title-foot">
+          <span>ZQSD + souris • 100 % navigateur • sauvegardes locales • fonctionne hors-ligne</span>
+        </div>
+      </div>
+
+      <div id="title-slots" class="hidden">
+        <div class="slots-panel">
+          <div class="slots-head">
+            <h2>Sauvegardes locales</h2>
+            <button class="btn btn-small" id="btn-slots-close">✕ Fermer</button>
+          </div>
+          <div id="title-slots-list"></div>
+          <div id="title-export-box" class="hidden">
+            <div class="section-title">Code d'export (copiez-le pour le conserver)</div>
+            <textarea id="title-export-code" class="code-box" readonly spellcheck="false"></textarea>
+          </div>
+          <div id="title-import"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= CRÉATION ================= -->
+    <div id="creation-screen" class="hidden"></div>
+
+    <!-- ================= CHARGEMENT ================= -->
+    <div id="loading-screen">
+      <div class="loading-content">
+        <div class="loading-rune">✦</div>
+        <h1 class="loading-logo">ARCANE REALMS</h1>
+        <div class="loading-bar"><div id="loading-fill"></div></div>
+        <div id="loading-text">Chargement…</div>
+        <div class="loading-tip">Astuce : maintenir le clic gauche pour charger une attaque dévastatrice. Double-tapez une direction pour esquiver.</div>
+      </div>
+    </div>
+  </div>
+
+  <noscript>Arcane Realms nécessite JavaScript activé pour fonctionner.</noscript>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
