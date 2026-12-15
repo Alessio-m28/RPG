@@ -296,8 +296,8 @@ export class Player {
     } else if (this.charging) {
       // immobile pendant la charge
     } else {
-      const canSprint = input && input.gameplayEnabled && input.isDown('sprint') && moving && this.sp > 1 && !this.blocking && this.lockMove <= 0;
-      if (canSprint) { sprinting = true; speed *= 1.55; this.sp = Math.max(0, this.sp - 11 * dt); this.spRegenDelay = 0.5; }
+      const canSprint = input && input.gameplayEnabled && input.isDown('sprint') && moving && !this.blocking && this.lockMove <= 0;
+      if (canSprint) { sprinting = true; speed *= 1.55; }
       if (this.blocking) speed *= 0.45;
       if (this.aiming) speed *= 0.62;
       if (this.lockMove > 0) speed *= 0.32;
@@ -372,7 +372,7 @@ export class Player {
 
     // régénérations
     if (this.spRegenDelay > 0) this.spRegenDelay -= dt;
-    else this.sp = Math.min(stats.spMax, this.sp + (sprinting ? 0 : 16 * dt));
+    else this.sp = Math.min(stats.spMax, this.sp + 16 * dt);
     this.mp = Math.min(stats.mpMax, this.mp + stats.manaRegen * dt);
     if (this.hp > 0) this.hp = Math.min(stats.hpMax, this.hp + stats.hpRegen * dt);
     // bouclier temporaire
