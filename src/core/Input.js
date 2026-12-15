@@ -53,6 +53,7 @@ export class Input {
     this.captureNext = null; // pour le remappage des touches
     this.onCapture = null;
     this.onMouseDownCanvas = null;
+    this.isTouchDevice = false; // commandes tactiles (TouchControls)
     this._bound = {};
     this.attach();
   }
@@ -98,6 +99,7 @@ export class Input {
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
     cv.addEventListener('mousedown', (e) => {
       if (this.onMouseDownCanvas) this.onMouseDownCanvas(e);
+      if (this.isTouchDevice) return; // les touches tactiles passent par les Pointer Events
       if (e.button === 0) { this.mouse.left = true; this.mouse.leftPressed = true; }
       if (e.button === 2) { this.mouse.right = true; this.mouse.rightPressed = true; }
     });
@@ -121,7 +123,7 @@ export class Input {
   }
 
   requestLock() {
-    if (this.mouse.locked) return;
+    if (this.mouse.locked || this.isTouchDevice) return;
     try {
       const p = this.canvas.requestPointerLock && this.canvas.requestPointerLock();
       if (p && p.catch) p.catch(() => {});
@@ -184,6 +186,23 @@ export class Input {
   resetBindings() {
     this.bindings = deepClone(DEFAULT_BINDINGS);
     try { localStorage.removeItem('arcane_bindings_v1'); } catch (e) { /* ignore */ }
+  }
+
+  // ------------------------------------------------------------ TACTILE (TouchControls)
+  // Simule un bouton de souris (attaque / garde) depuis un bouton tactile.
+  pressMouse(button, down) {
+    if (button === 0) {
+      this.mouse.left = !!down;
+      if (down) this.mouse.leftPressed = true; else this.mouse.leftReleased = true;
+    } else if (button === 2) {
+      this.mouse.right = !!down;
+      if (down) this.mouse.rightPressed = true; else this.mouse.rightReleased = true;
+    }
+  }
+  // Simule un appui bref sur une action (saut, esquive, compétence, sort, interaction…).
+  pressAction(action) {
+    const codes = this.bindings[action];
+    if (codes && codes.length) this.justPressed.add(codes[0]);
   }
 
   // Fin de frame : nettoie les états transitoires
