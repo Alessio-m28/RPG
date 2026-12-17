@@ -9,6 +9,7 @@ import {
 } from '../shaders/Shaders.js';
 import { clamp, lerp, smoothstep, fbm, noise2, hash2, seededRandom, hashString, rand, mixColor } from '../core/Utils.js';
 import { RESOURCES } from '../inventory/Items.js';
+import { getMicroNormal, getGrassTexture, pbrMaterial, applyWind, updateWindTime } from '../gfx/Materials.js';
 
 // ------------------------------------------------------------ FONCTIONS DE TERRAIN
 function regionHeight(id, x, z) {
@@ -151,14 +152,15 @@ export class World {
     const G = (this.geos = {
       trunk: new THREE.CylinderGeometry(0.22, 0.34, 2.6, 6),
       trunkGiant: new THREE.CylinderGeometry(0.9, 1.5, 12, 7),
-      bigCanopy: new THREE.IcosahedronGeometry(1.5, 1),
-      canopy: new THREE.IcosahedronGeometry(1.45, 0),
-      cone1: new THREE.ConeGeometry(1.35, 2.4, 7),
-      cone2: new THREE.ConeGeometry(1.0, 2.0, 7),
-      cone3: new THREE.ConeGeometry(0.68, 1.6, 7),
-      rock: new THREE.DodecahedronGeometry(1, 0),
+      bigCanopy: new THREE.IcosahedronGeometry(1.5, 2),
+      canopy: new THREE.IcosahedronGeometry(1.45, 1),
+      cone1: new THREE.ConeGeometry(1.35, 2.4, 10),
+      cone2: new THREE.ConeGeometry(1.0, 2.0, 9),
+      cone3: new THREE.ConeGeometry(0.68, 1.6, 9),
+      rock: new THREE.DodecahedronGeometry(1, 1),
       crystal: new THREE.OctahedronGeometry(0.75, 0),
-      bush: new THREE.IcosahedronGeometry(0.7, 0),
+      bush: new THREE.IcosahedronGeometry(0.7, 1),
+      grass: (() => { const g = new THREE.PlaneGeometry(0.62, 0.56, 1, 2); g.translate(0, 0.28, 0); return g; })(),
       cactus: new THREE.CylinderGeometry(0.3, 0.4, 2.6, 6),
       box: new THREE.BoxGeometry(1, 1, 1),
       cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 10),
@@ -167,7 +169,12 @@ export class World {
       plane: new THREE.PlaneGeometry(1, 1),
     });
 
-    this.terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const tn = getMicroNormal().clone();
+    tn.needsUpdate = true;
+    tn.wrapS = tn.wrapT = THREE.RepeatWrapping;
+    tn.repeat.set(26, 26);
+    this.terrainMat = pbrMaterial({ vertexColors: true, roughness: 0.93, metalness: 0, normalMap: tn, normalScale: 1.1, envMapIntensity: 0.32 });
+    this.grassMat = applyWind(pbrMaterial({ map: getGrassTexture(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9, metalness: 0, normalMap: null, envMapIntensity: 0.25 }), 0.34, 0.05);
 
     this._initEnvironment();
     this._indexStructures();
@@ -196,12 +203,13 @@ export class World {
     // lumières
     this.sun = new THREE.DirectionalLight(0xfff2d0, 2.2);
     this.sun.castShadow = false;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 220;
-    this.sun.shadow.camera.left = -55; this.sun.shadow.camera.right = 55;
-    this.sun.shadow.camera.top = 55; this.sun.shadow.camera.bottom = -55;
-    this.sun.shadow.bias = -0.0015;
+    this.sun.shadow.camera.far = 260;
+    this.sun.shadow.camera.left = -62; this.sun.shadow.camera.right = 62;
+    this.sun.shadow.camera.top = 62; this.sun.shadow.camera.bottom = -62;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.035;
     scene.add(this.sun);
     scene.add(this.sun.target);
     this.hemi = new THREE.HemisphereLight(0xbfd8ff, 0x445533, 1.2);
@@ -302,9 +310,10 @@ export class World {
 
   // Matériaux
   mat(key, hex, opts) {
-    const k = key + '_' + hex + (opts ? JSON.stringify(opts) : '');
+    const k = 's' + key + '_' + hex + (opts ? JSON.stringify(opts) : '');
     if (!this.matCache.has(k)) {
-      const m = new THREE.MeshLambertMaterial(Object.assign({ color: hex }, opts || {}));
+      const o = Object.assign({}, opts || {});
+      const m = pbrMaterial(Object.assign({ color: hex, roughness: 0.74, metalness: 0.02, normalScale: 0.32, envMapIntensity: 0.6 }, o));
       this.matCache.set(k, m);
     }
     return this.matCache.get(k);
@@ -323,6 +332,8 @@ export class World {
       roofB: this.mat('proofB', mixColor(pal.high, 0x2a2a3a, 0.55)),
       roofC: this.mat('proofC', mixColor(pal.mid, 0x5a2a2a, 0.35)),
     };
+    applyWind(m.leaf, 0.16, 0.85);
+    applyWind(m.leaf2, 0.2, 0.75);
     this.regionMat[regionId] = m;
     return m;
   }
@@ -390,7 +401,7 @@ export class World {
     const centerRegion = getRegionId(x0 + cs / 2, z0 + cs / 2);
 
     // --- TERRAIN
-    const seg = 12;
+    const seg = 20;
     const geo = new THREE.PlaneGeometry(cs, cs, seg, seg);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
@@ -444,6 +455,7 @@ export class World {
 
     // --- PROPS INSTANCIÉS
     this._buildProps(chunk, cx, cz, centerRegion);
+    this._buildGrass(chunk, cx, cz, centerRegion);
 
     // --- STRUCTURES
     const bucket = this.structByChunk.get(key);
@@ -473,6 +485,55 @@ export class World {
     this.chunks.set(key, chunk);
     for (const c of chunk.colliders) this.colliders.push(c);
     for (const it of chunk.interactables) this.interactables.push(it);
+  }
+
+  // Herbe instanciée (touffes texturées, teintées selon la région, animées par le vent)
+  _buildGrass(chunk, cx, cz, regionId) {
+    const q = this.game.settings.quality;
+    if (q === 'low') return;
+    const pal = REGIONS[regionId].palette;
+    const cs = WORLD.chunkSize, x0 = cx * cs, z0 = cz * cs;
+    const rng = seededRandom(hashString(`${cx},${cz},grass`));
+    const n = q === 'high' ? 520 : 300;
+    const im = new THREE.InstancedMesh(this.geos.grass, this.grassMat, n);
+    im.castShadow = false; im.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    const base = new THREE.Color(pal.high).lerp(new THREE.Color(pal.mid), 0.5);
+    if (regionId === 'drakmor') base.lerp(new THREE.Color(0x6a7f5a), 0.5);
+    else if (regionId === 'solarys') base.lerp(new THREE.Color(0xb89a5a), 0.55);
+    else if (regionId === 'azur') base.lerp(new THREE.Color(0x6fa86a), 0.5);
+    else if (regionId === 'astral') base.lerp(new THREE.Color(0x8a7ad8), 0.5);
+    else if (regionId === 'cursed') base.lerp(new THREE.Color(0x5a6a4a), 0.55);
+    let k = 0, att = 0;
+    while (k < n && att < n * 4) {
+      att++;
+      const x = x0 + rng() * cs, z = z0 + rng() * cs;
+      const h = getTerrainHeight(x, z);
+      if (h < 0.75) continue;
+      if (regionId === 'drakmor' && h > 42) continue;
+      if (inFlatZone(x, z, 1.2)) continue;
+      const e = 1.2;
+      const gx = (getTerrainHeight(x + e, z) - getTerrainHeight(x - e, z)) / (2 * e);
+      const gz = (getTerrainHeight(x, z + e) - getTerrainHeight(x, z - e)) / (2 * e);
+      if (Math.abs(gx) + Math.abs(gz) > 0.9) continue;
+      dummy.position.set(x, h - 0.02, z);
+      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+      const s = 0.75 + rng() * 0.85;
+      dummy.scale.set(s * (0.9 + rng() * 0.6), s * (1.0 + rng() * 0.9), s);
+      dummy.updateMatrix();
+      im.setMatrixAt(k, dummy.matrix);
+      col.copy(base).multiplyScalar(0.78 + rng() * 0.42);
+      im.setColorAt(k, col);
+      k++;
+    }
+    if (k === 0) { im.dispose(); return; }
+    im.count = k;
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+    chunk.group.add(im);
+    chunk.instanced.push(im);
   }
 
   _buildProps(chunk, cx, cz, regionId) {
@@ -1123,6 +1184,7 @@ export class World {
     // temps & environnement
     this.time = (this.time + dt / this.dayLength) % 1;
     this._updateSky(dt);
+    updateWindTime(this.game.time || this.fireTime);
     if (player) {
       // région
       if (!this.inDungeon) {
@@ -1208,6 +1270,7 @@ export class World {
     u.uSunDir.value.copy(this.sunDir);
     u.uMoonDir.value.copy(this.moonDir);
     u.uStarAlpha.value = nightT * (weather === 'clear' ? 1 : 0.25) * (this.regionId === 'astral' ? 1.25 : 1);
+    u.uCloud.value = weather === 'clear' ? 0.22 : weather === 'rain' ? 0.8 : weather === 'storm' ? 0.96 : weather === 'snow' ? 0.64 : weather === 'sand' ? 0.52 : weather === 'embers' ? 0.42 : 0.3;
 
     // brouillard
     c.setHex(skyCfg.fog); n.setHex(0x0a1220); c.lerp(n, nightT * 0.85);
@@ -1221,7 +1284,7 @@ export class World {
     const sun = this.sun;
     c.setHex(skyCfg.sun); n.setHex(0x8fa8ff); c.lerp(n, nightT);
     sun.color.copy(c);
-    sun.intensity = (0.12 + dayT * 2.5) * (1 - wf * 0.55);
+    sun.intensity = (0.1 + dayT * 2.1) * (1 - wf * 0.55);
     const pp = this.game.player ? this.game.player.position : { x: 0, y: 0, z: 0 };
     sun.position.set(pp.x + this.sunDir.x * 85, pp.y + this.sunDir.y * 85, pp.z + this.sunDir.z * 85);
     if (this.sun.target) { this.sun.target.position.set(pp.x, pp.y, pp.z); this.sun.target.updateMatrixWorld(); }
@@ -1234,7 +1297,8 @@ export class World {
     this.hemi.color.copy(c);
     c.setHex(skyCfg.hemiGround); n.setHex(0x0c1018); c.lerp(n, nightT);
     this.hemi.groundColor.copy(c);
-    this.hemi.intensity = (0.42 + dayT * 0.95) * (1 - wf * 0.3);
+    this.hemi.intensity = (0.36 + dayT * 0.72) * (1 - wf * 0.3);
+    if (this.scene.environment) this.scene.environmentIntensity = (0.14 + dayT * 0.58) * (1 - wf * 0.3);
     if (this.inDungeon) { this.hemi.color.setHex(0x8a7ab0); this.hemi.groundColor.setHex(0x3a3048); this.hemi.intensity = 1.5; sun.intensity = 0.45; }
 
     // eau

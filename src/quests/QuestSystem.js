@@ -50,7 +50,7 @@ export class QuestSystem {
       const toCenter = Math.atan2(v.x - x, v.z - z);
       group.rotation.y = toCenter;
       this.game.scene.add(group);
-      this.npcs.push({ def, x, z, y, group, baseRot: toCenter });
+      this.npcs.push({ def, x, z, y, group, baseRot: toCenter, parts: built.parts, phase: this.npcs.length * 1.37 });
     }
   }
 
@@ -391,12 +391,61 @@ export class QuestSystem {
   // ------------------------------------------------ ÉVÉNEMENTS ALÉATOIRES
   update(dt) {
     const game = this.game;
+    this._animateNPCs(dt);
     if (game.state !== 'playing' || !game.player || !game.player.alive) return;
     if (game.world.inDungeon) return;
     this.state.eventTimer = (this.state.eventTimer ?? 50) - dt;
     if (this.state.eventTimer > 0) return;
     this.state.eventTimer = rand(45, 90);
     this._triggerRandomEvent();
+  }
+
+  // Animation de repos des PNJ : respiration, regard vers le joueur, cape, cheveux
+  _animateNPCs(dt) {
+    const player = this.game.player;
+    this._npcT = (this._npcT || 0) + dt;
+    const t0 = this._npcT;
+    const px = player ? player.position.x : 0, pz = player ? player.position.z : 0;
+    for (const n of this.npcs) {
+      const P = n.parts;
+      if (!P) continue;
+      const dx = px - n.x, dz = pz - n.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 4900) continue;
+      const t = t0 + n.phase;
+      const k = 1 - Math.exp(-6 * dt);
+      if (P.torso) {
+        P.torso.rotation.x += (0.025 + Math.sin(t * 1.6) * 0.014 - P.torso.rotation.x) * k;
+        P.torso.rotation.z = Math.sin(t * 0.9) * 0.022;
+        P.torso.position.y = 0.07 + Math.sin(t * 1.6 + 0.4) * 0.006;
+      }
+      if (P.head) {
+        let want = Math.sin(t * 0.55) * 0.2;
+        if (d2 < 81) {
+          let a = Math.atan2(dx, dz) - n.baseRot;
+          while (a > Math.PI) a -= Math.PI * 2;
+          while (a < -Math.PI) a += Math.PI * 2;
+          want = Math.max(-0.85, Math.min(0.85, a)) * 0.85;
+        }
+        P.head.rotation.y += (want - P.head.rotation.y) * (1 - Math.exp(-3.5 * dt));
+        P.head.rotation.x += (Math.sin(t * 1.3) * 0.025 - 0.02 - P.head.rotation.x) * k;
+      }
+      if (P.armL) { P.armL.rotation.x += (Math.sin(t * 1.6 + 0.6) * 0.04 - 0.04 - P.armL.rotation.x) * k; P.armL.rotation.z += (0.1 - P.armL.rotation.z) * k; }
+      if (P.armR) { P.armR.rotation.x += (Math.sin(t * 1.6 + 2.1) * 0.04 - 0.04 - P.armR.rotation.x) * k; P.armR.rotation.z += (-0.1 - P.armR.rotation.z) * k; }
+      if (P.foreL) P.foreL.rotation.x += (-0.22 + Math.sin(t * 1.5) * 0.04 - P.foreL.rotation.x) * k;
+      if (P.foreR) P.foreR.rotation.x += (-0.26 + Math.sin(t * 1.5 + 1) * 0.04 - P.foreR.rotation.x) * k;
+      if (P.legL) { P.legL.rotation.x *= 0.9; P.legL.rotation.z += (0.03 - P.legL.rotation.z) * k; }
+      if (P.legR) { P.legR.rotation.x *= 0.9; P.legR.rotation.z += (-0.03 - P.legR.rotation.z) * k; }
+      if (P.cape && P.cape.length) {
+        for (let i = 0; i < P.cape.length; i++) {
+          const w = 0.11 + Math.sin(t * 2.1 - i * 0.7) * 0.035;
+          P.cape[i].rotation.x += (w - P.cape[i].rotation.x) * (1 - Math.exp(-7 * dt));
+          P.cape[i].rotation.z += (Math.sin(t * 1.7 - i * 0.5) * 0.03 - P.cape[i].rotation.z) * (1 - Math.exp(-5 * dt));
+        }
+      }
+      if (P.hairBack) P.hairBack.rotation.x += (0.04 + Math.sin(t * 2.6) * 0.03 - P.hairBack.rotation.x) * k;
+      if (P.ponytail) { P.ponytail.rotation.x += (0.05 + Math.sin(t * 3.1) * 0.06 - P.ponytail.rotation.x) * k; P.ponytail.rotation.z = Math.sin(t * 2.0 + 0.5) * 0.07; }
+    }
   }
 
   _triggerRandomEvent() {

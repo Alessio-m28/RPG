@@ -5,6 +5,7 @@ import { EventBus, clamp, rand, deepClone, uid } from './Utils.js';
 import { Input } from './Input.js';
 import { SaveSystem } from '../systems/Save.js';
 import { PostFX } from './PostFX.js';
+import { createEnvMap } from '../gfx/Materials.js';
 import AudioSystem from '../audio/Audio.js';
 import { FX } from '../systems/FX.js';
 import { World } from '../world/World.js';
@@ -107,6 +108,10 @@ export class Game {
     this.renderer.toneMappingExposure = 1.06;
 
     this.scene = new THREE.Scene();
+    try {
+      this.scene.environment = createEnvMap(this.renderer);
+      this.scene.environmentIntensity = 0.7;
+    } catch (e) { console.warn('Env map indisponible :', e); }
     this.camera = new THREE.PerspectiveCamera(this.settings.fov || 65, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 1500);
     this.camera.position.set(12, 9, 70);
     this.camera.lookAt(8, 4, 52);

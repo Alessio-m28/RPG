@@ -209,18 +209,24 @@ export class CreationScreen {
     }
     const built = buildCharacterModel(this.cfg.appearance);
     const g = built.group;
-    const handR = new THREE.Group(); handR.position.set(0, -0.64, 0.04);
-    const handL = new THREE.Group(); handL.position.set(0, -0.64, 0.04);
-    built.parts.armR.add(handR);
-    built.parts.armL.add(handL);
+    const handR = new THREE.Group(); handR.position.set(0, -0.055, 0.035);
+    const handL = new THREE.Group(); handL.position.set(0, -0.055, 0.035);
+    (built.parts.handR || built.parts.armR).add(handR);
+    (built.parts.handL || built.parts.armL).add(handL);
     // pose de repos
-    built.parts.armR.rotation.x = -0.9;
-    built.parts.armR.rotation.z = -0.08;
-    built.parts.armL.rotation.x = -0.2;
-    built.parts.armL.rotation.z = 0.08;
+    built.parts.armR.rotation.x = -0.85;
+    built.parts.armR.rotation.z = -0.12;
+    built.parts.armL.rotation.x = -0.08;
+    built.parts.armL.rotation.z = 0.1;
+    if (built.parts.forearmR) built.parts.forearmR.rotation.x = -0.45;
+    if (built.parts.forearmL) built.parts.forearmL.rotation.x = -0.2;
+    built.parts.legL.rotation.z = 0.045;
+    built.parts.legR.rotation.z = -0.045;
     built.parts.head.rotation.y = 0.1;
+    built.parts.head.rotation.x = -0.03;
     this.pivot.add(g);
     this.modelGroup = g;
+    g.userData.parts = built.parts;
     this.handR = handR; this.handL = handL;
     // armure / cape de tenue : rien de plus
     this._rebuildWeapon();
@@ -294,6 +300,18 @@ export class CreationScreen {
       const dt = Math.min(0.05, (now - this._last) / 1000);
       this._last = now;
       if (this.pivot) this.pivot.rotation.y += dt * 0.55;
+      // respiration et mouvements secondaires de l'aperçu
+      this._previewT = (this._previewT || 0) + dt;
+      const pp = this.modelGroup && this.modelGroup.userData.parts;
+      if (pp) {
+        const pt = this._previewT, br = Math.sin(pt * 1.8);
+        if (pp.torso) pp.torso.rotation.x = 0.03 + br * 0.015;
+        if (pp.head) pp.head.rotation.y = 0.1 + Math.sin(pt * 0.6) * 0.16;
+        if (pp.armR) pp.armR.rotation.x = -0.85 + br * 0.035;
+        if (pp.forearmR) pp.forearmR.rotation.x = -0.45 + br * 0.04;
+        if (pp.cape) pp.cape.forEach((seg, i) => { seg.rotation.x = 0.1 + Math.sin(pt * 2.1 - i * 0.7) * 0.04; });
+        if (pp.hairBack) pp.hairBack.rotation.x = 0.05 + Math.sin(pt * 2.3) * 0.04;
+      }
       this.renderer.render(this.scene, this.camera);
     };
     this._raf = requestAnimationFrame(loop);

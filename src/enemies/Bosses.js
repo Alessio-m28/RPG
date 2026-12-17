@@ -2,6 +2,7 @@
 
 import * as THREE from '../vendor/three.module.js';
 import { rand, randInt, pick, clamp } from '../core/Utils.js';
+import { animateEnemy } from './EnemyModels.js';
 
 export const BOSSES = {
   gardien: {
@@ -248,24 +249,14 @@ function executePattern(e) {
 }
 
 function animateBoss(e, dt, mv) {
-  const t = e.animT, parts = e.parts;
-  const walk = Math.sin(t * (4 + mv * 4)) * 0.42 * mv;
-  if (parts.legL) { parts.legL.rotation.x = walk; parts.legR.rotation.x = -walk; }
-  if (parts.armL) {
-    const wind = e.state === 'windup' ? -1.9 : 0;
-    parts.armL.rotation.x = -walk * 0.6 + wind * 0.6;
-  }
-  if (parts.armR) {
-    const wind = e.state === 'windup' ? -2.1 : 0;
-    parts.armR.rotation.x = walk * 0.6 + wind;
-  }
-  if (parts.wingL) {
-    const flap = e.state === 'windup' ? 0.9 : 0.4;
-    parts.wingL.rotation.z = 0.35 + Math.sin(t * 6) * flap;
-    parts.wingR.rotation.z = -0.35 - Math.sin(t * 6) * flap;
-  }
+  animateEnemy(e, dt, true);
   if (e.state === 'windup') {
-    e.model.position.y += Math.sin(t * 42) * 0.03;
+    // frémissement de puissance pendant la préparation
+    const k = Math.min(1, (e.stateT || 0) / Math.max(0.1, e.windupDur || 0.6));
+    e.model.position.y += Math.sin(e.animT * 46) * 0.035 * k;
+    if (e.parts.body) e.parts.body.scale.setScalar(1 + 0.025 * k + Math.sin(e.animT * 30) * 0.012 * k);
+  } else if (e.parts.body && Math.abs(e.parts.body.scale.x - 1) > 0.002) {
+    e.parts.body.scale.setScalar(e.parts.body.scale.x + (1 - e.parts.body.scale.x) * Math.min(1, dt * 10));
   }
 }
 

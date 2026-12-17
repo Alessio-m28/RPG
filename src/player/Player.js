@@ -56,8 +56,8 @@ export class Player {
     this.mats = null;
     this.handR = new THREE.Group();
     this.handL = new THREE.Group();
-    this.handR.position.set(0, -0.64, 0.02);
-    this.handL.position.set(0, -0.64, 0.02);
+    this.handR.position.set(0, -0.055, 0.035);
+    this.handL.position.set(0, -0.055, 0.035);
     this.aura = new THREE.Mesh(new THREE.SphereGeometry(1.15, 16, 12), createAuraMaterial(0xffd27a));
     this.aura.position.y = 1.05;
     this.aura.visible = false;
@@ -83,8 +83,8 @@ export class Player {
     this.parts = built.parts;
     this.mats = built.mats;
     this.visual.add(this.model);
-    this.parts.armR.add(this.handR);
-    this.parts.armL.add(this.handL);
+    (this.parts.handR || this.parts.armR).add(this.handR);
+    (this.parts.handL || this.parts.armL).add(this.handL);
   }
 
   rebuildAppearance() {
@@ -580,79 +580,163 @@ export class Player {
       else m.color.copy(m.userData._base);
     }
 
-    // cibles de pose
-    let tArmRx = this.idleArmRx, tArmRz = -0.06, tArmLx = this.idleArmLx, tArmLz = 0.08;
-    let tLegL = 0, tLegR = 0;
-    let tVisX = 0, tVisY = 0, tVisZ = 0, tVisRotY = 0, tVisPosY = 0;
-    let rate = 12;
+    // ---- cibles de pose (repos : respiration, léger balancement)
+    const breath = Math.sin(t * 1.7);
+    const sway = Math.sin(t * 0.8);
+    const T = {
+      armRx: this.idleArmRx + breath * 0.035, armRy: 0, armRz: -0.12 + Math.sin(t * 1.3) * 0.02, foreRx: -0.5, handRx: 0,
+      armLx: this.idleArmLx + Math.sin(t * 1.7 + 0.8) * 0.04, armLy: 0, armLz: 0.12, foreLx: -0.3, handLx: 0,
+      legLx: 0.03, legLz: 0.05, shinLx: 0.06, footLx: -0.06,
+      legRx: -0.03, legRz: -0.05, shinRx: 0.06, footRx: -0.06,
+      torsoX: 0.03 + breath * 0.015, torsoY: 0, torsoZ: sway * 0.015,
+      headX: -0.035 - breath * 0.01, headY: Math.sin(t * 0.55) * 0.12, headZ: 0,
+      visX: 0, visY: 0, visZ: 0, visPosY: 0, visPosX: sway * 0.012,
+      rate: 12,
+    };
 
     const moving = speed > 0.3 && this.grounded;
     if (moving) {
-      this.walkPhase += dt * (sprinting ? 12.5 : 9.2) * clamp(speed / 5.2, 0.6, 1.7);
-      const amp = sprinting ? 0.95 : 0.68;
-      const s = Math.sin(this.walkPhase);
-      tLegL = s * amp; tLegR = -s * amp;
-      tArmLx = this.idleArmLx * 0.4 - s * 0.5 * amp;
-      tArmRx = this.idleArmRx * 0.55 + s * 0.38 * amp;
-      tVisPosY = Math.abs(Math.sin(this.walkPhase)) * 0.05 * amp;
-      tVisZ = sprinting ? -0.08 : -0.03;
+      const stride = sprinting ? 1.0 : 0.62;
+      this.walkPhase += dt * (sprinting ? 12.6 : 9.4) * clamp(speed / 5.2, 0.6, 1.7);
+      const ph = this.walkPhase, s = Math.sin(ph), c = Math.cos(ph);
+      T.legLx = -s * 0.78 * stride;
+      T.legRx = s * 0.78 * stride;
+      T.shinLx = 0.08 + Math.max(0, Math.sin(ph - 1.0)) * 1.15 * stride + 0.08 * stride;
+      T.shinRx = 0.08 + Math.max(0, Math.sin(ph - 1.0 + Math.PI)) * 1.15 * stride + 0.08 * stride;
+      T.footLx = -(T.legLx + T.shinLx) * 0.55;
+      T.footRx = -(T.legRx + T.shinRx) * 0.55;
+      T.armLx = this.idleArmLx * 0.25 + s * 0.62 * stride;
+      T.armLz = 0.14;
+      T.foreLx = -0.35 - Math.max(0, -s) * 0.55 * stride;
+      T.armRx = this.idleArmRx * 0.86 + s * 0.24 * stride;
+      T.armRz = -0.14;
+      T.foreRx = -0.52 - Math.max(0, s) * 0.16 * stride;
+      T.torsoX = (sprinting ? 0.19 : 0.085) + Math.max(0, c) * 0.02;
+      T.torsoY = s * 0.13 * stride;
+      T.torsoZ = c * 0.035 * stride;
+      T.headX = -T.torsoX * 0.55 - 0.02;
+      T.headY = -s * 0.05;
+      T.visPosY = Math.abs(Math.sin(ph)) * (sprinting ? 0.075 : 0.038) * stride;
+      T.visZ = sprinting ? -0.06 : -0.02;
+      T.rate = 18;
     }
 
-    if (!this.grounded) {
-      tLegL = -0.55; tLegR = 0.35;
-      tArmRx = this.idleArmRx - 0.35; tArmLz = 0.45; tArmRz = -0.35;
-      rate = 10;
+    if (!this.grounded && !this.dash) {
+      T.legLx = -0.62; T.shinLx = 0.95; T.footLx = -0.15; T.legLz = 0.08;
+      T.legRx = 0.3; T.shinRx = 0.35; T.legRz = -0.08;
+      T.armRx = this.idleArmRx - 0.45; T.armRz = -0.45; T.foreRx = -0.75;
+      T.armLx = -0.65; T.armLz = 0.55; T.foreLx = -0.8;
+      T.torsoX = 0.1;
+      T.rate = 10;
     }
 
     if (this.dash) {
       const k = clamp(this.dash.t / this.dash.dur, 0, 1);
       if (this.dash.roll) {
-        tVisX = -k * Math.PI * 2;
-        tVisPosY = Math.sin(k * Math.PI) * 0.3;
-        tLegL = -0.9; tLegR = 0.5; tArmRx = -0.4; tArmLx = -0.4;
-        rate = 30;
+        T.visX = -k * Math.PI * 2;
+        T.visPosY = Math.sin(k * Math.PI) * 0.16;
+        T.torsoX = 0.55; T.headX = 0.4;
+        T.legLx = -1.35; T.shinLx = 1.75; T.legRx = -1.05; T.shinRx = 1.6;
+        T.footLx = -0.3; T.footRx = -0.3; T.legLz = 0.02; T.legRz = -0.02;
+        T.armRx = -1.05; T.armRz = 0.25; T.foreRx = -1.5;
+        T.armLx = -1.05; T.armLz = 0.25; T.foreLx = -1.5;
+        T.rate = 34;
       } else {
-        tVisZ = 0.28; tVisPosY = 0.05;
-        tArmRx = -0.35; tArmLx = -0.5; tLegL = -0.6; tLegR = 0.45;
-        rate = 26;
+        T.visZ = 0.26; T.visPosY = 0.04; T.torsoX = 0.32;
+        T.armRx = -0.3; T.armRz = -0.55; T.foreRx = -0.3;
+        T.armLx = -0.55; T.armLz = 0.5; T.foreLx = -0.35;
+        T.legLx = -0.85; T.shinLx = 0.45; T.legRx = 0.65; T.shinRx = 0.4; T.footLx = -0.1; T.footRx = 0.1;
+        T.rate = 30;
       }
     } else if (this.blocking) {
-      tArmLx = -1.35; tArmLz = 0.18; tArmRx = -1.1; tArmRz = 0.32;
-      tLegL = -0.2; tLegR = 0.25; tVisPosY = -0.05; tVisZ = 0.04;
-      rate = 20;
+      T.visPosY = -0.075; T.torsoX = 0.1; T.torsoY = 0.25;
+      T.legLx = -0.4; T.shinLx = 0.6; T.legRx = 0.32; T.shinRx = 0.55; T.footLx = -0.15; T.footRx = -0.1;
+      T.legLz = 0.1; T.legRz = -0.12;
+      T.armLx = -1.3; T.armLz = 0.32; T.armLy = -0.45; T.foreLx = -1.35;
+      T.armRx = -0.95; T.armRz = -0.28; T.foreRx = -0.9;
+      T.headX = -0.02; T.rate = 22;
     } else if (this.charging) {
-      tArmRx = -0.25; tArmLx = -1.05; tArmRz = 0.2; tVisPosY = -0.06;
-      tLegL = -0.2; tLegR = 0.28;
-      rate = 16;
+      const tr = Math.sin(t * 46) * 0.012 + Math.sin(t * 61) * 0.008;
+      T.visPosY = -0.085; T.torsoX = 0.12; T.torsoY = -0.45; T.torsoZ = 0.04;
+      T.legLx = -0.35; T.shinLx = 0.55; T.legRx = 0.38; T.shinRx = 0.6; T.footLx = -0.12; T.footRx = -0.1;
+      T.armRx = -0.35 + tr; T.armRz = -0.55; T.foreRx = -1.75; T.armRy = 0.2;
+      T.armLx = -1.05; T.armLz = 0.15; T.foreLx = -0.55;
+      T.headX = -0.06; T.headY = 0.3; T.rate = 18;
     } else if (this.swing) {
-      rate = 26;
-      const sp = swingPose(this.swing, t);
-      tArmRx = sp.tArmRx; tArmRz = sp.tArmRz; tArmLx = sp.tArmLx; tArmLz = sp.tArmLz;
-      tVisRotY = sp.tVisRotY; tVisZ = sp.tVisZ; tVisPosY = sp.tVisPosY;
+      T.rate = 30;
+      Object.assign(T, swingPose(this.swing, t));
+    }
+
+    if (hurt > 0 && this.alive) {
+      T.torsoX -= hurt * 0.28;
+      T.headX -= hurt * 0.25;
+      T.torsoZ += Math.sin(t * 55) * hurt * 0.06;
+      T.visPosY -= hurt * 0.03;
+    }
+    if (this.hasStun) {
+      T.torsoZ = 0.22; T.torsoX = 0.2; T.headX = 0.25; T.armRx = -0.1; T.armLx = -0.1; T.foreRx = -0.2; T.foreLx = -0.2; T.rate = 8;
     }
 
     if (!this.alive) {
-      const k = clamp(this.deathT / 0.5, 0, 1);
-      tVisX = -1.45 * k; tVisPosY = 0.22 * k;
-      tArmRx = -0.4; tArmLx = 0.6; tLegL = 0.2; tLegR = -0.2;
-      rate = 8;
+      const k1 = clamp(this.deathT / 0.3, 0, 1), k2 = clamp((this.deathT - 0.15) / 0.55, 0, 1);
+      const e2 = k2 * k2 * (3 - 2 * k2);
+      const mid = Math.sin(k1 * Math.PI);
+      T.visX = -1.5 * e2;
+      T.visPosY = 0.16 * e2 + 0.16 * mid * (1 - e2);
+      T.torsoX = 0.15 * k1 - 0.1 * e2; T.headX = -0.15 * k1; T.headY = 0;
+      T.legLx = -0.9 * mid * (1 - e2 * 0.6) + 0.12 * e2; T.shinLx = 1.25 * mid * (1 - e2 * 0.5) + 0.15;
+      T.legRx = -0.5 * mid * (1 - e2 * 0.6) - 0.1 * e2; T.shinRx = 0.9 * mid * (1 - e2 * 0.5) + 0.2;
+      T.armRx = -0.35 - 0.5 * e2; T.armRz = -0.9 * e2 - 0.2; T.foreRx = -0.3;
+      T.armLx = 0.55 * e2; T.armLz = 0.95 * e2 + 0.2; T.foreLx = -0.3;
+      T.rate = 12;
     }
 
-    if (this.hasStun) { tVisZ = 0.2; tArmRx = -0.1; tArmLx = -0.1; rate = 8; }
+    // ---- application amortie
+    const R = 1 - Math.exp(-T.rate * dt);
+    const lerpRot = (obj, axis, target) => { obj.rotation[axis] += (target - obj.rotation[axis]) * R; };
+    lerpRot(P.armR, 'x', T.armRx); lerpRot(P.armR, 'y', T.armRy); lerpRot(P.armR, 'z', T.armRz);
+    lerpRot(P.armL, 'x', T.armLx); lerpRot(P.armL, 'y', T.armLy); lerpRot(P.armL, 'z', T.armLz);
+    if (P.forearmR) { lerpRot(P.forearmR, 'x', T.foreRx); lerpRot(P.forearmR, 'z', 0); }
+    if (P.forearmL) { lerpRot(P.forearmL, 'x', T.foreLx); lerpRot(P.forearmL, 'z', 0); }
+    if (P.handR) lerpRot(P.handR, 'x', T.handRx);
+    if (P.handL) lerpRot(P.handL, 'x', T.handLx);
+    lerpRot(P.legL, 'x', T.legLx); lerpRot(P.legL, 'z', T.legLz);
+    lerpRot(P.legR, 'x', T.legRx); lerpRot(P.legR, 'z', T.legRz);
+    if (P.shinL) lerpRot(P.shinL, 'x', T.shinLx);
+    if (P.shinR) lerpRot(P.shinR, 'x', T.shinRx);
+    if (P.footL) lerpRot(P.footL, 'x', T.footLx);
+    if (P.footR) lerpRot(P.footR, 'x', T.footRx);
+    if (P.torso) { lerpRot(P.torso, 'x', T.torsoX); lerpRot(P.torso, 'y', T.torsoY); lerpRot(P.torso, 'z', T.torsoZ); }
+    if (P.head) { lerpRot(P.head, 'x', T.headX); lerpRot(P.head, 'y', T.headY); lerpRot(P.head, 'z', T.headZ); }
+    if (P.hips) { lerpRot(P.hips, 'y', -T.torsoY * 0.45); lerpRot(P.hips, 'z', -T.torsoZ * 0.5); }
 
-    const R = 1 - Math.exp(-rate * dt);
-    P.armR.rotation.x += (tArmRx - P.armR.rotation.x) * R;
-    P.armR.rotation.z += (tArmRz - P.armR.rotation.z) * R;
-    P.armL.rotation.x += (tArmLx - P.armL.rotation.x) * R;
-    P.armL.rotation.z += (tArmLz - P.armL.rotation.z) * R;
-    P.legL.rotation.x += (tLegL - P.legL.rotation.x) * R;
-    P.legR.rotation.x += (tLegR - P.legR.rotation.x) * R;
-    // redresser le buste pendant une rotation de balayage
-    const vr = 1 - Math.exp(-20 * dt);
-    this.visual.rotation.x += (tVisX - this.visual.rotation.x) * vr;
-    this.visual.rotation.y += (tVisRotY - this.visual.rotation.y) * vr;
-    this.visual.rotation.z += (tVisZ - this.visual.rotation.z) * vr;
-    this.visual.position.y += (tVisPosY - this.visual.position.y) * vr;
+    const vr = 1 - Math.exp(-18 * dt);
+    const vis = this.visual;
+    vis.rotation.x += (T.visX - vis.rotation.x) * vr;
+    vis.rotation.y += (T.visY - vis.rotation.y) * vr;
+    vis.rotation.z += (T.visZ - vis.rotation.z) * vr;
+    vis.position.y += (T.visPosY - vis.position.y) * vr;
+    vis.position.x += (T.visPosX - vis.position.x) * vr;
+
+    // ---- mouvement secondaire : cape, cheveux
+    const spd = clamp(speed / 6, 0, 1.4);
+    if (P.cape && P.cape.length) {
+      for (let i = 0; i < P.cape.length; i++) {
+        const seg = P.cape[i];
+        const wave = Math.sin(t * (2.6 + spd * 2.5) - i * 0.75) * (0.045 + spd * 0.06);
+        const lift = 0.1 + spd * (0.16 + 0.05 * i) + (this.dash ? 0.3 : 0) + Math.abs(Math.sin(this.walkPhase)) * spd * 0.05;
+        seg.rotation.x += (lift + wave - seg.rotation.x) * (1 - Math.exp(-9 * dt));
+        seg.rotation.z += (Math.sin(t * 1.9 - i * 0.5) * 0.035 - seg.rotation.z) * (1 - Math.exp(-6 * dt));
+      }
+    }
+    if (P.hairBack) {
+      P.hairBack.rotation.x += (0.04 + spd * 0.22 + Math.sin(t * 2.8) * 0.035 - P.hairBack.rotation.x) * (1 - Math.exp(-8 * dt));
+      P.hairBack.rotation.z += (sway * 0.04 - P.hairBack.rotation.z) * (1 - Math.exp(-6 * dt));
+    }
+    if (P.ponytail) {
+      P.ponytail.rotation.x += ((this.swing ? -0.35 : 0.05) + spd * 0.25 + Math.sin(t * 3.4) * 0.07 - P.ponytail.rotation.x) * (1 - Math.exp(-8 * dt));
+      P.ponytail.rotation.z += (Math.sin(t * 2.1 + 0.5) * 0.08 - P.ponytail.rotation.z) * (1 - Math.exp(-7 * dt));
+    }
 
     // aura familiale
     if (this.aura.visible) {
@@ -715,88 +799,179 @@ export class Player {
   }
 }
 
-// ============================================================ POSES D'ATTAQUE PAR TYPE DE SWING
+// ============================================================ POSES D'ATTAQUE PAR TYPE DE SWING (corps entier)
 function swingPose(sw, t) {
   const k = clamp(sw.t / sw.dur, 0, 1);
-  const out = { tArmRx: -0.85, tArmRz: -0.06, tArmLx: -0.15, tArmLz: 0.08, tVisRotY: 0, tVisZ: 0, tVisPosY: 0 };
-  const wind = clamp(k / 0.32, 0, 1);
-  const strike = clamp((k - 0.28) / 0.42, 0, 1);
-  const rec = clamp((k - 0.72) / 0.28, 0, 1);
   const ease = (x) => x * x * (3 - 2 * x);
-  const upTo = (a, b, c) => (k < 0.3 ? lerp(a, b, ease(wind)) : k < 0.7 ? lerp(b, c, ease(strike)) : c);
+  const wind = ease(clamp(k / 0.3, 0, 1));
+  const strike = ease(clamp((k - 0.27) / 0.4, 0, 1));
+  const rec = ease(clamp((k - 0.68) / 0.32, 0, 1));
+  const kf = (a, b, c) => (k < 0.3 ? lerp(a, b, wind) : k < 0.68 ? lerp(b, c, strike) : lerp(c, a, rec));
+  const o = {
+    armRx: -0.85, armRy: 0, armRz: -0.12, foreRx: -0.5, handRx: 0,
+    armLx: -0.15, armLy: 0, armLz: 0.12, foreLx: -0.3, handLx: 0,
+    torsoX: 0.03, torsoY: 0, torsoZ: 0, headX: -0.04, headY: 0, headZ: 0,
+    visX: 0, visY: 0, visZ: 0, visPosY: 0,
+    legLx: 0.02, legLz: 0.05, shinLx: 0.06, footLx: -0.06,
+    legRx: -0.02, legRz: -0.05, shinRx: 0.06, footRx: -0.06,
+  };
+  const lunge = (amt = 1) => {
+    o.legLx = -0.62 * amt; o.shinLx = 0.58 * amt; o.footLx = 0.05 * amt;
+    o.legRx = 0.42 * amt; o.shinRx = 0.32 * amt; o.footRx = -0.42 * amt;
+    o.legLz = 0.08; o.legRz = -0.1;
+  };
   switch (sw.type) {
-    case 'slash':
-      out.tArmRx = upTo(-0.9, -2.55, 0.35);
-      out.tArmRz = upTo(-0.1, -0.25, 0.45);
-      out.tVisRotY = Math.sin(k * Math.PI) * 0.45 * (k < 0.35 ? 1 : -1);
-      out.tVisZ = 0.08;
-      break;
-    case 'slash_h':
-      out.tArmRx = -1.35;
-      out.tArmRz = upTo(-0.2, -1.45, 1.0);
-      out.tVisRotY = upTo(0, 0.5, -0.55);
-      out.tVisZ = 0.06;
-      break;
-    case 'smash':
-      out.tArmRx = upTo(-1.0, -2.9, 0.25);
-      out.tArmLx = upTo(-0.2, -2.7, 0.3);
-      out.tArmRz = 0.05; out.tArmLz = -0.05;
-      out.tVisPosY = k > 0.3 && k < 0.5 ? 0.12 : 0;
-      out.tVisX = k > 0.42 && k < 0.72 ? 0.2 : 0;
-      break;
-    case 'thrust':
-      out.tArmRx = k < 0.3 ? lerp(-0.9, -0.55, ease(wind)) : lerp(-0.55, -1.75, ease(strike));
-      out.tArmRz = 0.05;
-      out.tArmLx = -0.9;
-      out.tVisZ = k > 0.3 && k < 0.7 ? 0.18 : 0.02;
-      break;
-    case 'dual':
-      if (k < 0.52) {
-        out.tArmRx = upTo(-0.9, -2.3, 0.35);
-        out.tArmLx = -0.4;
-      } else {
-        out.tArmRx = -0.55;
-        out.tArmLx = upTo(-0.55, -2.3, 0.35);
-      }
-      out.tVisRotY = Math.sin(k * Math.PI * 2) * 0.25;
-      break;
-    case 'punch': {
-      const ph = (k * 2) % 1;
-      const p = ph < 0.5 ? Math.sin(ph * Math.PI * 2) : 0;
-      out.tArmRx = -1.15 - p * 0.55;
-      out.tArmLx = ph >= 0.5 ? -1.15 - Math.sin((ph - 0.5) * Math.PI * 2) * 0.55 : -0.6;
-      out.tVisRotY = Math.sin(k * Math.PI * 4) * 0.18;
-      out.tVisZ = 0.05;
+    case 'slash': {
+      o.armRx = kf(-0.9, -2.75, 0.4);
+      o.armRz = kf(-0.15, -0.55, 0.55);
+      o.foreRx = kf(-0.5, -1.05, -0.12);
+      o.armLx = kf(-0.15, -0.85, -0.25);
+      o.armLz = kf(0.12, 0.35, 0.4);
+      o.foreLx = kf(-0.3, -0.9, -0.4);
+      o.torsoY = kf(0, -0.55, 0.55);
+      o.torsoX = kf(0.03, -0.12, 0.3);
+      o.torsoZ = kf(0, -0.08, 0.1);
+      o.visZ = kf(0, -0.02, 0.08);
+      o.visPosY = k > 0.28 && k < 0.55 ? -0.06 : 0;
+      o.headY = kf(0, 0.25, -0.25);
+      lunge(k < 0.3 ? wind * 0.5 + 0.25 : k < 0.68 ? 0.8 + strike * 0.35 : 1.1 - rec * 0.7);
       break;
     }
-    case 'shoot':
-      out.tArmLx = -1.5; out.tArmLz = 0.05;
-      out.tArmRx = k < 0.45 ? lerp(-0.6, -0.35, ease(wind)) : lerp(-0.35, -1.35, ease(strike));
-      out.tArmRz = 0.1;
-      out.tVisZ = -0.02;
+    case 'slash_h': {
+      o.armRx = kf(-0.95, -1.45, -1.35);
+      o.armRy = kf(0, -0.5, 0.55);
+      o.armRz = kf(-0.2, -1.55, 1.2);
+      o.foreRx = kf(-0.5, -0.95, -0.15);
+      o.armLx = kf(-0.15, -0.65, -0.95); o.armLz = kf(0.12, 0.5, 0.15); o.foreLx = -0.5;
+      o.torsoY = kf(0, -0.75, 0.65);
+      o.torsoX = 0.08;
+      o.visPosY = -0.04;
+      lunge(k < 0.3 ? wind * 0.5 : 0.85);
       break;
-    case 'cast':
-      out.tArmRx = -1.25 - Math.sin(k * Math.PI) * 0.25;
-      out.tArmLx = -1.2 - Math.sin(k * Math.PI) * 0.2;
-      out.tArmRz = 0.15; out.tArmLz = -0.15;
-      out.tVisPosY = Math.sin(k * Math.PI) * 0.08;
+    }
+    case 'smash': {
+      o.armRx = kf(-1.0, -2.95, 0.25);
+      o.armRz = kf(-0.12, -0.05, -0.28);
+      o.foreRx = kf(-0.5, -0.55, -0.1);
+      o.armLx = kf(-0.3, -2.75, 0.25);
+      o.armLz = kf(0.12, 0.05, 0.3);
+      o.foreLx = kf(-0.3, -0.6, -0.12);
+      o.torsoX = kf(0.03, -0.28, 0.46);
+      o.headX = kf(-0.04, 0.15, -0.32);
+      o.visPosY = k < 0.3 ? wind * 0.1 : k < 0.68 ? 0.1 - strike * 0.26 : -0.16 + rec * 0.2;
+      lunge(k < 0.3 ? 0.35 : 1.05);
       break;
-    case 'spin':
-      out.tVisRotY = k * Math.PI * 2;
-      out.tArmRx = -1.35; out.tArmRz = -1.35; out.tArmLx = -0.6;
+    }
+    case 'thrust': {
+      o.armRx = kf(-0.85, -0.35, -1.72);
+      o.armRz = kf(-0.15, -0.55, 0.05);
+      o.armRy = kf(0, -0.35, 0.15);
+      o.foreRx = kf(-0.6, -1.75, -0.05);
+      o.armLx = kf(-0.2, -0.95, -1.25); o.armLz = 0.2; o.foreLx = kf(-0.3, -1.3, -0.45);
+      o.torsoY = kf(0, -0.6, 0.45);
+      o.torsoX = kf(0.03, 0.02, 0.3);
+      o.visZ = k > 0.3 && k < 0.72 ? 0.16 : 0.02;
+      lunge(k < 0.3 ? 0.45 : 1.15);
       break;
-    case 'whip':
-      out.tArmRx = -1.1;
-      out.tArmRz = Math.sin(k * Math.PI * 1.6) * 1.05;
-      out.tVisRotY = Math.sin(k * Math.PI) * 0.35;
+    }
+    case 'dual': {
+      const first = k < 0.5;
+      const kk = first ? clamp(k / 0.5, 0, 1) : clamp((k - 0.5) / 0.5, 0, 1);
+      const st = kk < 0.35 ? 0 : kk < 0.75 ? ease((kk - 0.35) / 0.4) : 1 - ease((kk - 0.75) / 0.25);
+      const ww = kk < 0.35 ? ease(kk / 0.35) : 0;
+      if (first) {
+        o.armRx = -0.9 - ww * 1.6 + st * 2.5;
+        o.armRz = -0.15 - ww * 0.4 + st * 0.65; o.foreRx = -0.55 - ww * 0.5 + st * 0.3;
+        o.armLx = -0.45; o.armLz = 0.3; o.foreLx = -0.8;
+        o.torsoY = -ww * 0.4 + st * 0.65;
+      } else {
+        o.armLx = -0.9 - ww * 1.6 + st * 2.5;
+        o.armLz = 0.15 + ww * 0.4 - st * 0.65; o.foreLx = -0.55 - ww * 0.5 + st * 0.3;
+        o.armRx = -0.7; o.armRz = -0.3; o.foreRx = -0.7;
+        o.torsoY = ww * 0.4 - st * 0.65;
+      }
+      o.torsoX = 0.14; o.visPosY = -0.05;
+      lunge(0.6 + st * 0.25);
       break;
-    case 'shield':
-      out.tArmRx = upTo(-0.95, -2.3, 0.4);
-      out.tArmLx = -1.35; out.tArmLz = 0.12;
-      out.tVisRotY = Math.sin(k * Math.PI) * 0.3;
+    }
+    case 'punch': {
+      const ph = (k * 2) % 1;
+      const right = ph < 0.5;
+      const p = Math.sin(ph * Math.PI * 2) * (right ? 1 : -1);
+      const ext = Math.max(0, Math.sin(ph * Math.PI * 2));
+      if (right) {
+        o.armRx = -1.15 - ext * 0.55; o.foreRx = -1.35 + ext * 1.25; o.armRz = -0.15;
+        o.armLx = -0.75; o.foreLx = -1.25; o.armLz = 0.25;
+      } else {
+        o.armLx = -1.15 - ext * 0.55; o.foreLx = -1.35 + ext * 1.25; o.armLz = 0.15;
+        o.armRx = -0.75; o.foreRx = -1.25; o.armRz = -0.25;
+      }
+      o.torsoY = p * 0.35;
+      o.torsoX = 0.16; o.visPosY = -0.05 + Math.abs(p) * 0.02;
+      o.legLx = -0.35; o.shinLx = 0.4; o.footLx = -0.1; o.legRx = 0.35; o.shinRx = 0.35; o.footRx = -0.2;
+      o.legLz = 0.1; o.legRz = -0.12;
       break;
-    default:
-      out.tArmRx = upTo(-0.9, -2.4, 0.35);
+    }
+    case 'shoot': {
+      o.armLx = -1.55; o.armLz = 0.05; o.armLy = 0.25; o.foreLx = -0.06;
+      o.armRx = kf(-0.75, -0.95, -1.35);
+      o.armRz = kf(-0.3, -0.45, -0.1);
+      o.foreRx = kf(-0.9, -1.65, -0.2);
+      o.torsoY = kf(0, -0.35, 0.18);
+      o.torsoX = 0.05;
+      o.headY = o.torsoY * -0.4;
+      o.legLx = -0.25; o.shinLx = 0.25; o.legRx = 0.25; o.shinRx = 0.22; o.legLz = 0.14; o.legRz = -0.14;
+      o.visPosY = -0.02;
+      break;
+    }
+    case 'cast': {
+      const circle = Math.sin(k * Math.PI * 2);
+      o.armRx = -1.45 - Math.sin(k * Math.PI) * 0.45; o.armRz = -0.35 - circle * 0.25; o.foreRx = -0.85 + circle * 0.35;
+      o.armLx = -1.35 - Math.sin(k * Math.PI) * 0.35; o.armLz = 0.35 + circle * 0.25; o.foreLx = -0.85 - circle * 0.35;
+      o.torsoX = kf(0.03, -0.12, 0.12);
+      o.headX = kf(-0.04, 0.12, -0.08);
+      o.visPosY = Math.sin(k * Math.PI) * 0.09;
+      o.legLx = -0.12; o.shinLx = 0.16; o.legRx = 0.12; o.shinRx = 0.14;
+      break;
+    }
+    case 'spin': {
+      o.visY = k * Math.PI * 2;
+      o.armRx = -1.42; o.armRz = -1.25; o.foreRx = -0.1;
+      o.armLx = -1.42; o.armLz = 1.25; o.foreLx = -0.1;
+      o.torsoX = 0.1; o.visPosY = -0.06 + Math.sin(k * Math.PI) * 0.05;
+      o.legLx = -0.2; o.shinLx = 0.35; o.legRx = 0.22; o.shinRx = 0.4; o.legLz = 0.14; o.legRz = -0.14;
+      break;
+    }
+    case 'whip': {
+      const sw1 = Math.sin(k * Math.PI * 1.7);
+      o.armRx = kf(-0.9, -2.1, -0.95);
+      o.armRz = -0.2 - sw1 * 0.9;
+      o.foreRx = -0.55 - sw1 * 0.5;
+      o.armLx = -0.45; o.armLz = 0.3; o.foreLx = -0.7;
+      o.torsoY = sw1 * 0.42;
+      o.torsoX = 0.08;
+      lunge(0.6);
+      break;
+    }
+    case 'shield': {
+      o.armRx = kf(-0.9, -2.55, 0.35);
+      o.armRz = kf(-0.2, -0.45, 0.5);
+      o.foreRx = kf(-0.55, -0.95, -0.12);
+      o.armLx = -1.3; o.armLz = 0.32; o.armLy = -0.4; o.foreLx = -1.3;
+      o.torsoY = kf(0, -0.5, 0.45);
+      o.torsoX = kf(0.03, -0.05, 0.24);
+      o.visPosY = -0.05;
+      lunge(k < 0.3 ? 0.5 : 0.95);
+      break;
+    }
+    default: {
+      o.armRx = kf(-0.9, -2.5, 0.3);
+      o.armRz = kf(-0.15, -0.4, 0.45);
+      o.foreRx = kf(-0.5, -0.9, -0.15);
+      o.torsoY = kf(0, -0.45, 0.45);
+      o.torsoX = kf(0.03, -0.08, 0.24);
+      lunge(0.8);
+    }
   }
-  return out;
+  return o;
 }

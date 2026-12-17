@@ -18,6 +18,7 @@ export function createSkyMaterial() {
       uSunDir: { value: new THREE.Vector3(0.4, 0.6, 0.3) },
       uMoonDir: { value: new THREE.Vector3(-0.4, 0.7, -0.3) },
       uStarAlpha: { value: 0 },
+      uCloud: { value: 0.25 },
       uTime: time,
     },
     vertexShader: /* glsl */`
@@ -29,23 +30,61 @@ export function createSkyMaterial() {
       }`,
     fragmentShader: /* glsl */`
       uniform vec3 uTop, uHorizon, uBottom, uSunColor, uSunDir, uMoonDir;
-      uniform float uStarAlpha, uTime;
+      uniform float uStarAlpha, uCloud, uTime;
       varying vec3 vDir;
-      float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+      float hash3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+      float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      float fbm2(vec2 p) {
+        float s = 0.0, a = 0.5;
+        for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(17.0, 9.0); a *= 0.5; }
+        return s;
+      }
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 sunN = normalize(uSunDir);
+        vec3 moonN = normalize(uMoonDir);
+        float sd = max(dot(d, sunN), 0.0);
+        float md = max(dot(d, moonN), 0.0);
         vec3 col = mix(uBottom, uHorizon, smoothstep(0.0, 0.5, h));
         col = mix(col, uTop, smoothstep(0.42, 0.95, h));
-        float sd = max(dot(d, normalize(uSunDir)), 0.0);
-        col += uSunColor * (pow(sd, 900.0) * 8.0 + pow(sd, 14.0) * 0.32);
-        float md = max(dot(d, normalize(uMoonDir)), 0.0);
-        col += vec3(0.78, 0.84, 1.0) * (smoothstep(0.9992, 0.99975, md) * 2.4 + pow(md, 90.0) * 0.16) * uStarAlpha;
+        // lueur chaude à l'horizon du côté du soleil (aube / crépuscule)
+        vec2 dh = normalize(d.xz + vec2(1e-4));
+        vec2 sh2 = normalize(sunN.xz + vec2(1e-4));
+        float warm = pow(1.0 - abs(d.y), 7.0) * pow(max(dot(dh, sh2), 0.0), 3.0) * (1.0 - smoothstep(0.2, 0.75, sunN.y));
+        col = mix(col, uSunColor * 1.12, warm * 0.55);
+        // étoiles
         vec3 cell = floor(d * 240.0);
-        float s = hash(cell);
+        float s = hash3(cell);
         float tw = 0.55 + 0.45 * sin(uTime * 2.2 + s * 120.0);
         float star = step(0.9972, s) * tw;
-        col += vec3(0.85, 0.9, 1.0) * star * uStarAlpha * smoothstep(0.02, 0.35, d.y * 0.5 + 0.5);
+        float skyMask = smoothstep(0.02, 0.35, h);
+        col += vec3(0.85, 0.9, 1.0) * star * uStarAlpha * skyMask;
+        // lune
+        col += vec3(0.78, 0.84, 1.0) * (smoothstep(0.9992, 0.99975, md) * 2.4 + pow(md, 90.0) * 0.16) * uStarAlpha;
+        // nuages volumétriques (FBM animé)
+        if (d.y > 0.005 && uCloud > 0.01) {
+          vec2 cp = d.xz / (d.y + 0.2) * 0.85 + vec2(uTime * 0.006, uTime * 0.0035);
+          float n1 = fbm2(cp * 2.1 + 4.0);
+          float n2 = fbm2(cp * 4.9 + 11.0);
+          float shape = n1 * 0.72 + n2 * 0.28;
+          float cov = smoothstep(1.0 - uCloud, 1.0 - uCloud + 0.3, shape);
+          float fade = smoothstep(0.005, 0.14, d.y);
+          float lit = clamp(pow(sd, 4.0) * 0.85 + (n2 - 0.5) * 0.5 + 0.35, 0.0, 1.0);
+          vec3 shadowC = mix(uHorizon * 0.52, uTop * 0.55, 0.5);
+          vec3 litC = mix(uHorizon, uSunColor * 1.15, 0.55);
+          vec3 ccol = mix(shadowC, litC, lit);
+          float rim = smoothstep(0.55, 1.0, shape) * pow(sd, 2.0);
+          ccol += uSunColor * rim * 0.35;
+          col = mix(col, ccol, cov * fade * (0.62 + 0.3 * uCloud));
+        }
+        // disque solaire + halo
+        col += uSunColor * (pow(sd, 900.0) * 8.0 + pow(sd, 14.0) * 0.32 + pow(sd, 3.0) * 0.1);
         col += uHorizon * 0.12 * pow(1.0 - abs(d.y), 10.0);
         gl_FragColor = vec4(col, 1.0);
       }`,
@@ -72,7 +111,8 @@ export function createWaterMaterial() {
       varying float vH;
       float wave(vec2 p) {
         float t = uTime;
-        return sin(p.x * 0.07 + t * 0.9) * 0.32 + sin(p.y * 0.11 - t * 1.25) * 0.24 + sin((p.x + p.y) * 0.045 + t * 0.55) * 0.22;
+        return sin(p.x * 0.07 + t * 0.9) * 0.32 + sin(p.y * 0.11 - t * 1.25) * 0.24 + sin((p.x + p.y) * 0.045 + t * 0.55) * 0.22
+             + sin(p.x * 0.31 + p.y * 0.17 + t * 1.7) * 0.045;
       }
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
@@ -89,28 +129,45 @@ export function createWaterMaterial() {
       varying float vH;
       float wave(vec2 p) {
         float t = uTime;
-        return sin(p.x * 0.07 + t * 0.9) * 0.32 + sin(p.y * 0.11 - t * 1.25) * 0.24 + sin((p.x + p.y) * 0.045 + t * 0.55) * 0.22;
+        return sin(p.x * 0.07 + t * 0.9) * 0.32 + sin(p.y * 0.11 - t * 1.25) * 0.24 + sin((p.x + p.y) * 0.045 + t * 0.55) * 0.22
+             + sin(p.x * 0.31 + p.y * 0.17 + t * 1.7) * 0.045;
+      }
+      float ripple(vec2 p) {
+        float t = uTime;
+        return sin(p.x * 0.29 + p.y * 0.17 + t * 2.1) * 0.055 + sin(p.x * -0.23 + p.y * 0.37 - t * 2.7) * 0.045
+             + sin((p.x + p.y) * 0.63 + t * 3.4) * 0.028 + sin((p.x - p.y) * 1.05 - t * 4.1) * 0.014;
       }
       void main() {
         vec2 p = vWorld.xz;
-        float e = 0.6;
+        float e = 0.55;
         float hx = wave(p + vec2(e, 0.0)) - wave(p - vec2(e, 0.0));
         float hz = wave(p + vec2(0.0, e)) - wave(p - vec2(0.0, e));
-        vec3 n = normalize(vec3(-hx, 2.0 * e * 1.4, -hz));
+        float rx = ripple(p + vec2(e * 0.6, 0.0)) - ripple(p - vec2(e * 0.6, 0.0));
+        float rz = ripple(p + vec2(0.0, e * 0.6)) - ripple(p - vec2(0.0, e * 0.6));
+        vec3 n = normalize(vec3(-(hx * 1.15 + rx * 1.9), 2.0 * e * 1.4, -(hz * 1.15 + rz * 1.9)));
         vec3 viewDir = normalize(cameraPosition - vWorld);
-        float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
-        vec3 col = mix(uDeep, uShallow, clamp(vH * 0.9 + 0.45, 0.0, 1.0));
-        col = mix(col, uShallow * 1.25 + vec3(0.05), fres * 0.55);
+        float ndv = max(dot(n, viewDir), 0.0);
+        float fres = pow(1.0 - ndv, 4.0);
+        float crest = clamp(vH * 1.05 + 0.45, 0.0, 1.0);
+        vec3 col = mix(uDeep, uShallow, crest);
+        col = mix(col, uShallow * 1.35 + vec3(0.06, 0.09, 0.1), fres * 0.6);
         vec3 sun = normalize(uSunDir);
         vec3 r = reflect(-viewDir, n);
-        float spec = pow(max(dot(r, sun), 0.0), 90.0);
-        col += uSunColor * spec * (1.0 - uNight) * 1.6;
-        float foam = smoothstep(0.42, 0.62, vH + sin(p.x * 0.31 + p.y * 0.23 + uTime * 1.4) * 0.06);
-        col += vec3(0.85, 0.95, 1.0) * foam * 0.35;
+        float rs = max(dot(r, sun), 0.0);
+        float spec = pow(rs, 160.0) * 2.4 + pow(rs, 18.0) * 0.35;
+        vec3 nGlit = normalize(n + vec3(sin(p.x * 2.3 + uTime * 5.0), 0.0, cos(p.y * 2.1 - uTime * 4.3)) * 0.35);
+        float glit = pow(max(dot(nGlit, sun), 0.0), 420.0);
+        col += uSunColor * (spec + glit * 4.5) * (1.0 - uNight);
+        // écume sur les crêtes
+        float foamN = sin(p.x * 0.31 + p.y * 0.23 + uTime * 1.4) * 0.06 + sin(p.x * 0.13 - p.y * 0.29 + uTime * 0.9) * 0.05;
+        float foam = smoothstep(0.5, 0.68, vH + foamN);
+        col += vec3(0.85, 0.95, 1.0) * foam * 0.42;
+        // brume
         float d = length(cameraPosition - vWorld);
         float fogF = 1.0 - exp(-uFogDensity * uFogDensity * d * d);
-        col = mix(col, uFogColor, clamp(fogF, 0.0, 0.92));
-        gl_FragColor = vec4(col * (1.0 - uNight * 0.35), 0.88);
+        col = mix(col, uFogColor, clamp(fogF, 0.0, 0.94));
+        float alpha = mix(0.93, 0.85, fres);
+        gl_FragColor = vec4(col * (1.0 - uNight * 0.35), alpha);
       }`,
   });
 }
