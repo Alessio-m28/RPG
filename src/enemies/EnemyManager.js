@@ -2,6 +2,7 @@
 
 import * as THREE from '../vendor/three.module.js';
 import { Enemy, ENEMY_DEFS } from './Enemy.js';
+import { animateEnemy } from './EnemyModels.js';
 import { BOSSES, bossEnemyDef } from './Bosses.js';
 import { REGIONS, ANCHORS, getRegionId, inWorldBounds } from '../world/Regions.js';
 import { DUNGEONS } from '../world/Structures.js';
@@ -66,14 +67,18 @@ export class EnemyManager {
   update(dt) {
     const game = this.game, player = game.player;
     if (!player) return;
+    if (game.cinematic && game.cinematic.active) { this.updateCinematic(dt); return; }
     if (this.dungeon) this._updateDungeon(dt);
     else {
       this._updateBosses(dt);
       this._updateAmbient(dt);
     }
     for (const e of [...this.enemies]) {
-      if (e.alive) e.update(dt);
+      if (!e.alive) continue;
+      if (game.cinematic && game.cinematic.active) this._idleEnemy(e, dt);
+      else e.update(dt);
     }
+    if (game.cinematic && game.cinematic.active) return;
     // séparation douce entre ennemis
     const n = this.enemies.length;
     for (let i = 0; i < n; i++) {
@@ -95,6 +100,23 @@ export class EnemyManager {
     }
     // boss bar update
     if (this.bossActive && this.bossActive.alive) this.game.ui.setBossBar && this.game.ui.setBossBar(this.bossActive);
+  }
+
+  // Pendant une cinématique : les créatures restent en place et jouent leur animation de repos.
+  _idleEnemy(e, dt) {
+    const world = this.game.world;
+    e.animT = (e.animT || 0) + dt;
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 5);
+    const gy = world.getHeight(e.position.x, e.position.z);
+    e.position.y = e.flying ? gy + 1.5 : gy;
+    e.model.position.set(e.position.x, e.position.y, e.position.z);
+    e.moveAmt = 0;
+    if (e.state !== 'idle') e.state = 'idle';
+    animateEnemy(e, dt, !!e.bossDef);
+  }
+
+  updateCinematic(dt) {
+    for (const e of this.enemies) if (e.alive) this._idleEnemy(e, dt);
   }
 
   _updateAmbient(dt) {

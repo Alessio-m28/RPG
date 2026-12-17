@@ -710,6 +710,7 @@ export class Menus {
           <div class="setting-row"><label>Afficher les FPS</label><button class="seg-btn toggle ${s.showFps ? 'active' : ''}" data-toggle="showFps">${s.showFps ? 'Oui' : 'Non'}</button></div>
           <div class="setting-row"><label>Afficher les nombres de dégâts</label><button class="seg-btn toggle ${s.showDamage ? 'active' : ''}" data-toggle="showDamage">${s.showDamage ? 'Oui' : 'Non'}</button></div>
           <div class="setting-row"><label>Sauvegarde automatique</label><button class="seg-btn toggle ${s.autoSave ? 'active' : ''}" data-toggle="autoSave">${s.autoSave ? 'Oui' : 'Non'}</button></div>
+          <div class="setting-row"><label>Cinématiques (intro, boss, donjons, victoire)</label><button class="seg-btn toggle ${s.cinematics !== false ? 'active' : ''}" data-toggle="cinematics">${s.cinematics !== false ? 'Oui' : 'Non'}</button></div>
 
           <div class="section-title">Audio</div>
           <div class="setting-row"><label>Volume général : <b>${Math.round(s.volumes.master * 100)} %</b></label><input type="range" min="0" max="1" step="0.05" value="${s.volumes.master}" data-vol="master" /></div>
@@ -718,7 +719,7 @@ export class Menus {
 
           <div class="section-title">Contrôles</div>
           <div class="setting-row"><label>Sensibilité de la souris : <b>${Number(s.sensitivity).toFixed(1)}</b></label><input type="range" min="0.3" max="2.5" step="0.1" value="${s.sensitivity}" data-set="sensitivity" /></div>
-          <div class="alloc-hint">Cliquez sur une touche puis appuyez sur la nouvelle touche (Échap pour annuler). ZQSD et flèches fonctionnent par défaut ; double-tap sur une direction = esquive. Souris : clic gauche = attaque (maintenir = attaque chargée), clic droit = garde (mêlée) ou visée (distance).</div>
+          <div class="alloc-hint">Cliquez sur une touche puis appuyez sur la nouvelle touche (Échap pour annuler). Clavier QWERTZ : ZQSD (touche Z physique) ou WASD, flèches et souris fonctionnent par défaut ; double-tap sur une direction = esquive. Souris : clic gauche = attaque (maintenir = attaque chargée), clic droit = garde (mêlée) ou visée (distance).</div>
         </div>
         <div class="char-card">
           <div class="section-title">Configuration des touches</div>
@@ -726,7 +727,7 @@ export class Menus {
           <div class="setting-actions"><button class="btn btn-small" id="reset-bindings">Réinitialiser les touches</button></div>
           <div class="section-title" style="margin-top:14px">Actions de base</div>
           <div class="controls-help">
-            <div><b>ZQSD / WASD</b><span>Déplacement</span></div>
+            <div><b>ZQSD / WASD</b><span>Déplacement (clavier QWERTZ : ZQSD ou WASD)</span></div>
             <div><b>Souris</b><span>Caméra • molette = zoom</span></div>
             <div><b>Clic gauche</b><span>Attaque légère (combo) • maintenir = attaque chargée</span></div>
             <div><b>Clic droit</b><span>Blocage / parade (mêlée) • visée (distance)</span></div>
@@ -736,7 +737,8 @@ export class Menus {
             <div><b>1-4 / 5 / V / R</b><span>Compétences / sort familial / ultime de style / ultime</span></div>
             <div><b>6-9</b><span>Sorts équipés</span></div>
             <div><b>Tab / C / B / J / M</b><span>Inventaire / Personnage / Roll / Journal / Carte</span></div>
-            <div><b>Échap</b><span>Pause et fermeture des menus</span></div>
+            <div><b>Espace</b><span>Passer une cinématique</span></div>
+            <div><b>Échap</b><span>Pause, fermeture des menus (ou passer une cinématique)</span></div>
           </div>
         </div>
       </div>`;
@@ -926,6 +928,9 @@ function passiveText(p) {
 
 function keyLabel(code) {
   if (!code) return '—';
+  // Clavier QWERTZ : les codes physiques KeyY / KeyZ sont inversés par rapport aux lettres imprimées.
+  if (code === 'KeyY') return 'Z';
+  if (code === 'KeyZ') return 'Y';
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);
   if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);

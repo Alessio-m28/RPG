@@ -384,6 +384,16 @@ export class Player {
     this.updateCamera(dt);
   }
 
+  // Pendant une cinématique : le héros reste posé au sol et continue de respirer, la caméra est pilotée par la cinématique.
+  updateCinematic(dt) {
+    const game = this.game, world = game.world;
+    if (world.inDungeon) this.position.y = 40.15;
+    else this.position.y = damp(this.position.y, world.getHeight(this.position.x, this.position.z), 20, dt);
+    this.root.position.copy(this.position);
+    this.root.rotation.y = this.facing;
+    this._updateModel(dt, game.getStats(), 0, false);
+  }
+
   _clamp(x, z) {
     const w = this.game.world;
     if (w.inDungeon) return { x, z, blocked: false };
@@ -748,6 +758,7 @@ export class Player {
   // ============================================================ CAMÉRA
   updateCamera(dt) {
     const game = this.game;
+    if (game.cinematic && game.cinematic.active) return;
     const camera = game.camera;
     const target = new THREE.Vector3(this.position.x, this.position.y + 1.62, this.position.z);
     const aiming = this.aiming || (game.combat && game.combat.attack && game.combat.style.type === 'ranged');

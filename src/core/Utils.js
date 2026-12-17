@@ -113,6 +113,9 @@ export class EventBus {
 
 export function keyLabel(code) {
   if (!code) return '—';
+  // Clavier QWERTZ : les codes physiques KeyY / KeyZ sont inversés par rapport aux lettres imprimées.
+  if (code === 'KeyY') return 'Z';
+  if (code === 'KeyZ') return 'Y';
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);
   if (code === 'Space') return 'Espace';

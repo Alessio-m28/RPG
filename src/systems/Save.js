@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   showFps: false,
   showDamage: true,
   autoSave: true,
+  cinematics: true,
 };
 
 export class SaveSystem {

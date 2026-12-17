@@ -61,6 +61,7 @@ const GradeShader = {
     uFlash: { value: 0 },
     uFlashColor: { value: new THREE.Color(1, 1, 1) },
     uDesat: { value: 0 },
+    uCine: { value: 0 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -77,6 +78,7 @@ const GradeShader = {
     uniform float uSpeed;
     uniform float uFlash;
     uniform float uDesat;
+    uniform float uCine;
     uniform vec2 uTexel;
     uniform vec3 uFlashColor;
     varying vec2 vUv;
@@ -87,7 +89,7 @@ const GradeShader = {
       // légère distorsion en sprint
       vec2 uv = 0.5 + c * (1.0 - uSpeed * 0.045 * r2);
       // aberration chromatique : discrète au repos, marquée aux bords en sprint / dégâts
-      float ca = 0.0011 + uSpeed * 0.0042 + uDamage * 0.005;
+      float ca = 0.0011 + uSpeed * 0.0042 + uDamage * 0.005 + uCine * 0.0018;
       vec2 off = c * r2 * ca * 2.2 + c * ca * 0.35;
       vec3 col;
       col.r = texture2D(tDiffuse, uv + off).r;
@@ -102,15 +104,15 @@ const GradeShader = {
       col = max(col + (col - blur) * 0.34, vec3(0.0));
       // étalonnage : courbe en S, teinte chaude côté hautes lumières, ombres froides
       col = pow(max(col, vec3(0.0)), vec3(1.07));
-      col = mix(col, col * vec3(1.075, 1.0, 0.925), 0.55);
+      col = mix(col, col * vec3(1.075, 1.0, 0.925), 0.55 + uCine * 0.25);
       float luma = dot(col, vec3(0.299, 0.587, 0.114));
       col += vec3(-0.012, 0.0, 0.022) * (1.0 - smoothstep(0.0, 0.5, luma));
       col = mix(vec3(luma), col, 1.14 - uDesat * 0.55);
       // contraste doux
-      col = mix(col, col * col * (3.0 - 2.0 * col * 0.85), 0.16);
+      col = mix(col, col * col * (3.0 - 2.0 * col * 0.85), 0.16 + uCine * 0.12);
       // vignette
       float vig = smoothstep(0.98, 0.28, r2 * 2.0);
-      col *= mix(1.0, vig, uVignette);
+      col *= mix(1.0, vig, uVignette + uCine * 0.2);
       // dégâts : bords rouges pulsants
       float edge = smoothstep(0.16, 0.58, r2);
       float pulse = 0.72 + 0.28 * sin(uTime * 7.0);
@@ -120,7 +122,7 @@ const GradeShader = {
       // grain de pellicule animé
       vec2 gp = gl_FragCoord.xy + vec2(uTime * 61.7, uTime * 37.3);
       float gr = fract(sin(dot(gp, vec2(12.9898, 78.233))) * 43758.5453);
-      col += (gr - 0.5) * 0.03 * (1.0 - uDesat * 0.6);
+      col += (gr - 0.5) * (0.03 + uCine * 0.022) * (1.0 - uDesat * 0.6);
       gl_FragColor = vec4(col, 1.0);
     }
   `,
@@ -153,6 +155,7 @@ export class PostFX {
     this.damageTarget = 0; this.damage = 0;
     this.flash = 0; this.flashColor = new THREE.Color(1, 1, 1);
     this.desat = 0;
+    this.cine = 0; this.cineTarget = 0;
     this._sunV = new THREE.Vector3();
     this._camDir = new THREE.Vector3();
     this.setQuality(this.quality);
@@ -186,6 +189,7 @@ export class PostFX {
   }
 
   // signaux envoyés par le gameplay
+  setCinematic(v) { this.cineTarget = v ? 1 : 0; }
   pulseDamage(v = 1) { this.damageTarget = Math.min(1.6, Math.max(this.damageTarget * 0.9, v)); }
   setSpeed(v) { this.speedTarget = v; }
   doFlash(color = 0xffffff, amount = 0.5) {
@@ -201,6 +205,7 @@ export class PostFX {
     const p = this.game.player;
     const dead = p && !p.alive ? 1 : 0;
     this.desat += (dead - this.desat) * Math.min(1, dt * 2);
+    this.cine += (this.cineTarget - this.cine) * Math.min(1, dt * 3.5);
     const u = this.grade.uniforms;
     u.uTime.value = this.game.time || 0;
     u.uSpeed.value = this.speed;
@@ -208,6 +213,7 @@ export class PostFX {
     u.uFlash.value = this.flash;
     u.uFlashColor.value.copy(this.flashColor);
     u.uDesat.value = this.desat;
+    u.uCine.value = this.cine;
 
     // god rays : position écran du soleil
     const w = this.game.world;

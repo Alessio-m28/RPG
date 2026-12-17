@@ -5,6 +5,7 @@ import { EventBus, clamp, rand, deepClone, uid } from './Utils.js';
 import { Input } from './Input.js';
 import { SaveSystem } from '../systems/Save.js';
 import { PostFX } from './PostFX.js';
+import { Cinematics } from './Cinematics.js';
 import { createEnvMap } from '../gfx/Materials.js';
 import AudioSystem from '../audio/Audio.js';
 import { FX } from '../systems/FX.js';
@@ -144,6 +145,7 @@ export class Game {
   _initUI() {
     this.ui = new UI(this);
     this.creation = new CreationScreen(document.getElementById('creation-screen'), this);
+    this.cinematic = new Cinematics(this);
     this.ui.onNewGame = () => this._openCreation();
     this.ui.onContinue = (slot) => this.loadFromSlot(slot);
     this.ui.onModalChanged = (open) => {
@@ -166,12 +168,23 @@ export class Game {
     ev.on('spellLearned', invalidate);
     ev.on('saveDirty', () => { this._dirty = true; });
     ev.on('enemyKilled', () => { this._combatT = 8; });
-    ev.on('bossSpawned', () => { this._combatT = 8; });
+    ev.on('bossSpawned', (p) => {
+      this._combatT = 8;
+      if (!p || !p.boss) return;
+      const id = p.bossId || (p.boss.bossDef && p.boss.bossDef.id) || 'boss';
+      if (this.settings.cinematics === false || !this.cinematic || this.cinematic.active) return;
+      if (this.cinematic.seenBosses.has(id)) return;
+      this.cinematic.seenBosses.add(id);
+      this.cinematic.playBoss(p.boss, p.boss.bossDef || null);
+    });
     ev.on('bossDefeated', () => { this._combatT = 4; });
     ev.on('skillUsed', () => { this._combatT = Math.max(this._combatT, 4); });
     ev.on('familySkillUsed', () => { this._combatT = Math.max(this._combatT, 4); });
     ev.on('spellCast', () => { this._combatT = Math.max(this._combatT, 4); });
-    ev.on('victory', () => { this.ui.showVictory(); });
+    ev.on('victory', () => {
+      if (this.settings.cinematics !== false && this.cinematic && !this.cinematic.active) this.cinematic.playVictory(() => this.ui.showVictory());
+      else this.ui.showVictory();
+    });
     ev.on('dungeonCleared', (p) => {
       const prog = this.save.progression;
       if (p && p.id && !prog.dungeonsCleared.includes(p.id)) prog.dungeonsCleared.push(p.id);
@@ -186,10 +199,10 @@ export class Game {
     window.addEventListener('pointerdown', () => { this.audio.unlock(); }, true);
     this.canvas.addEventListener('mousedown', (e) => {
       this.audio.unlock();
-      if (this.state === 'playing' && !this.ui.isModalOpen() && this.player.alive) this.input.requestLock();
+      if (this.state === 'playing' && !this.ui.isModalOpen() && this.player.alive && !(this.cinematic && this.cinematic.active)) this.input.requestLock();
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.state === 'playing' && this.player.alive && !this.ui.isModalOpen()) this.ui.openPause();
+      if (document.hidden && this.state === 'playing' && this.player.alive && !this.ui.isModalOpen() && !(this.cinematic && this.cinematic.active)) this.ui.openPause();
     });
   }
 
@@ -230,6 +243,7 @@ export class Game {
 
   _applyData(data) {
     if (!data) return;
+    if (this.cinematic) { this.cinematic.cancel(); this.cinematic.seenBosses.clear(); }
     if (this.world.inDungeon) this.world.exitDungeon();
     this.enemies.reset();
 
@@ -388,16 +402,26 @@ export class Game {
     this.save.currentSlot = this._firstEmptySlot();
     this.state = 'playing';
     this.ui.hideTitle();
-    this.ui.showHUD();
-    const reg = REGIONS.aetheria;
-    this.ui._bigBanner(reg.name, reg.tagline, reg.uiColor);
+    this.ui.hud.classList.add('hidden');
     this.audio.setScene('aetheria', 'explore');
     this._audioKey = 'aetheriaexplore';
-    this.ui.notify("Bienvenue à Aubéclat ! Parlez à l'Ancienne Mira (E) pour commencer la quête principale.", '#ffd27a');
-    this.ui.notify('Tab : inventaire • C : personnage • B : roll de familles • J : journal • M : carte • Échap : pause', '#9fe8ff');
     this._autoT = 60;
     this.save.saveToSlot(this.save.currentSlot, { silent: true });
     this._lastSavedAt = Date.now();
+    if (this.settings.cinematics !== false && this.cinematic) {
+      this.cinematic.playIntro(() => this._beginAdventure());
+    } else {
+      this._beginAdventure();
+    }
+  }
+
+  _beginAdventure() {
+    this.ui.showHUD();
+    const reg = REGIONS.aetheria;
+    this.ui._bigBanner(reg.name, reg.tagline, reg.uiColor);
+    this.ui.notify("Bienvenue à Aubéclat ! Parlez à l'Ancienne Mira (E) pour commencer la quête principale.", '#ffd27a');
+    this.ui.notify('Tab : inventaire • C : personnage • B : roll de familles • J : journal • M : carte • Échap : pause', '#9fe8ff');
+    this._autoT = 60;
     this.input.requestLock();
   }
 
@@ -463,6 +487,7 @@ export class Game {
   }
 
   returnToTitle() {
+    if (this.cinematic) this.cinematic.cancel();
     if (this.state === 'playing' || this.state === 'dead') {
       if (this.world.inDungeon) this.world.exitDungeon();
       this.autosave(true);
@@ -537,6 +562,22 @@ export class Game {
       return;
     }
     if (this.state === 'playing') {
+      if (this.cinematic && this.cinematic.active) {
+        this.input.gameplayEnabled = false;
+        this.time += dt;
+        this.world.update(dt);
+        this.player.updateCinematic(dt);
+        this.enemies.updateCinematic(dt);
+        this.fx.update(dt);
+        if (this.quests) this.quests._animateNPCs(dt);
+        this.cinematic.update(dt);
+        this.audio.update(dt);
+        if (this.ui) this.ui.update(dt);
+        this.postfx.update(dt);
+        this.postfx.render(dt);
+        this.input.endFrame();
+        return;
+      }
       this._handleHotkeys();
       const modal = this.ui.isModalOpen();
       const p = this.player;
@@ -858,9 +899,12 @@ export class Game {
     if (!d) return;
     if (!this.world.enterDungeon(id)) return;
     this.audio.sfx('portal');
-    this.ui.notify(`${d.name} — ${d.desc}`, '#7fe0ff');
     this.ui._trackerDirty = true;
     this.saveDirty();
+    const announce = () => { this.ui.notify(`${d.name} — ${d.desc}`, '#7fe0ff'); };
+    if (this.settings.cinematics !== false && this.cinematic && !this.cinematic.active) {
+      this.cinematic.playDungeon(d, this.world.dungeonCenter, announce);
+    } else announce();
   }
 
   // ============================================================ DÉCOUVERTES
