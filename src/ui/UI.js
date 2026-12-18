@@ -5,6 +5,7 @@ import { ELEMENTS } from '../magic/Elements.js';
 import { getStyle } from '../combat/CombatStyles.js';
 import { getFamily } from '../families/Families.js';
 import { REGIONS } from '../world/Regions.js';
+import { DUNGEONS } from '../world/Structures.js';
 import { drawMinimap } from './MapView.js';
 import { Menus } from './Menus.js';
 
@@ -573,11 +574,19 @@ export class UI {
     // --- mini-carte
     this._minimapT -= dt;
     if (this._minimapT <= 0) {
-      this._minimapT = 0.12;
+      this._minimapT = 0.07;
       const cv = $('minimap');
       if (cv) drawMinimap(cv, g);
       const ml = $('minimap-label');
-      if (ml) ml.textContent = g.world.getRegionId(p.position.x, p.position.z) === 'astral' ? 'Royaume Astral' : (REGIONS[g.world.regionId] ? REGIONS[g.world.regionId].name : '');
+      if (ml) {
+        let txt;
+        if (g.world.inDungeon) txt = (DUNGEONS[g.world.inDungeon] && DUNGEONS[g.world.inDungeon].name) || 'Donjon';
+        else {
+          const rid = g.world.getRegionId(p.position.x, p.position.z);
+          txt = rid === 'astral' ? 'Royaume Astral' : (REGIONS[rid] ? REGIONS[rid].name : '');
+        }
+        if (ml.textContent !== txt) ml.textContent = txt;
+      }
     }
 
     // --- boss bar : expiration

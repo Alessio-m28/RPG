@@ -271,85 +271,433 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 // ---------------------------------------------------------- MINI-CARTE HUD
-export function drawMinimap(canvas, game) {
-  const w = canvas.width, h = canvas.height;
-  const ctx = canvas.getContext('2d');
-  const p = game.player;
-  if (!p) return;
-  const cx = w / 2, cy = h / 2, rad = w / 2 - 3;
-  const regionId = game.world.getRegionId(p.position.x, p.position.z);
-  const reg = REGIONS[regionId] || REGIONS.aetheria;
-  ctx.clearRect(0, 0, w, h);
-  ctx.save();
-  ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.clip();
-  // fond
-  const g = ctx.createRadialGradient(cx, cy, 8, cx, cy, rad);
-  g.addColorStop(0, reg.mapColor); g.addColorStop(1, '#0a0e1c');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-  ctx.globalAlpha = 0.25;
-  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
-  for (const r of [rad * 0.35, rad * 0.7]) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke(); }
-  ctx.beginPath(); ctx.moveTo(cx, cy - rad); ctx.lineTo(cx, cy + rad); ctx.moveTo(cx - rad, cy); ctx.lineTo(cx + rad, cy); ctx.stroke();
-  ctx.globalAlpha = 1;
-  const scale = regionId === 'astral' ? 3.2 : 1.15; // px par mètre
-  const toPx = (x, z) => [cx + (x - p.position.x) * scale, cy + (z - p.position.z) * scale];
-  const inCircle = (dx, dy) => dx * dx + dy * dy < (rad - 4) * (rad - 4);
-  // POI proches
-  for (const poi of POI_MARKERS) {
-    const [px, py] = toPx(poi.x, poi.z);
-    if (!inCircle(px - cx, py - cy)) continue;
-    const st = POI_STYLE[poi.kind] || POI_STYLE.village;
-    ctx.fillStyle = st.color;
-    ctx.font = '11px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.shadowColor = '#000'; ctx.shadowBlur = 3;
-    ctx.fillText(st.glyph, px, py);
-    ctx.shadowBlur = 0;
+const MM_SIZE = 176;          // taille logique (px CSS)
+const MM_TILE_M = 280;        // mètres couverts par une tuile de terrain
+const MM_TILE_RES = 160;      // résolution de la tuile
+const MM_TILE_SNAP = 80;      // recentrage de la tuile par pas de 80 m
+const _mmTiles = new Map();
+const _mmTileOrder = [];
+
+const MM_COLORS = {
+  village: '#ffd27a', castle: '#e8e2d0', portal: '#b08aff', boss: '#ff6a6a',
+  dungeon: '#7fe0ff', sanctuary: '#8fe08a', tower: '#c8b8ff', board: '#ffcf8a',
+  chest: '#ffd27a', exit: '#7fe0ff',
+};
+
+// Construit une tuile de terrain locale (relief, eau, couleurs de région) mise en cache
+function buildMinimapTile(cx, cz) {
+  const S = MM_TILE_RES;
+  const cv = document.createElement('canvas');
+  cv.width = S; cv.height = S;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(S, S);
+  const data = img.data;
+  const half = MM_TILE_M / 2, step = MM_TILE_M / S;
+  const regionRgb = {}, waterRgb = {};
+  for (const id of REGION_IDS) {
+    regionRgb[id] = hexToRgb(REGIONS[id].mapColor);
+    const w = REGIONS[id].water || { deep: 0x1d5580, shallow: 0x3c9cc0 };
+    waterRgb[id] = [
+      hexToRgb('#' + (w.deep >>> 0).toString(16).padStart(6, '0')),
+      hexToRgb('#' + (w.shallow >>> 0).toString(16).padStart(6, '0')),
+    ];
   }
-  // PNJ
-  if (game.quests) {
-    for (const n of game.quests.npcs) {
-      const [px, py] = toPx(n.x, n.z);
-      if (!inCircle(px - cx, py - cy)) continue;
-      ctx.beginPath(); ctx.arc(px, py, 2.4, 0, Math.PI * 2); ctx.fillStyle = '#ffe8a0'; ctx.fill();
+  // grille de hauteurs (S+1)² : évite de recalculer le terrain pour la pente
+  const G = S + 1;
+  const heights = new Float32Array(G * G);
+  for (let j = 0; j < G; j++) {
+    const wz = cz - half + j * step;
+    for (let i = 0; i < G; i++) {
+      heights[j * G + i] = getTerrainHeight(cx - half + i * step, wz);
     }
   }
-  // ennemis
+  for (let j = 0; j < S; j++) {
+    const wz = cz - half + (j + 0.5) * step;
+    for (let i = 0; i < S; i++) {
+      const wx = cx - half + (i + 0.5) * step;
+      const idx = (j * S + i) * 4;
+      const da = Math.hypot(wx - WORLD.astralX, wz - WORLD.astralZ);
+      let voidPx = false;
+      if (da < 500) { if (da > WORLD.astralRadius + 25) voidPx = true; }
+      else if (Math.hypot(wx, wz) > WORLD.radius) voidPx = true;
+      if (voidPx) { data[idx] = 9; data[idx + 1] = 12; data[idx + 2] = 24; data[idx + 3] = 255; continue; }
+      const reg = getRegionId(wx, wz);
+      const h = heights[j * G + i];
+      let [cr, cg, cb] = regionRgb[reg] || [80, 80, 80];
+      if (reg !== 'astral' && h < 0.6) {
+        // eau : dégradé selon la profondeur
+        const k = Math.min(1, Math.max(0, (0.6 - h) / 3.2));
+        const [dp, sh] = waterRgb[reg] || waterRgb.aetheria;
+        cr = Math.round(sh[0] * (1 - k) + dp[0] * k);
+        cg = Math.round(sh[1] * (1 - k) + dp[1] * k);
+        cb = Math.round(sh[2] * (1 - k) + dp[2] * k);
+      } else {
+        // relief ombré + lignes de niveau
+        const slope = heights[(j + 1) * G + i + 1] - h;
+        const hRef = reg === 'astral' ? 140 : 4;
+        let shade = 1 + Math.max(-0.38, Math.min(0.38, slope * 0.065 + (h - hRef) * 0.004));
+        const cont = Math.abs(((h * 0.25) % 1 + 1) % 1 - 0.5);
+        if (cont < 0.035) shade *= 0.9;
+        cr = Math.min(255, Math.round(cr * shade));
+        cg = Math.min(255, Math.round(cg * shade));
+        cb = Math.min(255, Math.round(cb * shade));
+      }
+      const n = (Math.sin(wx * 0.11 + wz * 0.07) + Math.sin(wx * 0.31 - wz * 0.23)) * 4;
+      data[idx] = Math.max(0, Math.min(255, cr + n));
+      data[idx + 1] = Math.max(0, Math.min(255, cg + n));
+      data[idx + 2] = Math.max(0, Math.min(255, cb + n));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv;
+}
+
+function getMinimapTile(cx, cz) {
+  const key = cx + ',' + cz;
+  let cv = _mmTiles.get(key);
+  if (cv) return cv;
+  cv = buildMinimapTile(cx, cz);
+  _mmTiles.set(key, cv);
+  _mmTileOrder.push(key);
+  while (_mmTileOrder.length > 12) _mmTiles.delete(_mmTileOrder.shift());
+  return cv;
+}
+
+// Petites icônes vectorielles (dessinées dans un badge circulaire)
+function drawMinimapGlyph(ctx, kind, r) {
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  switch (kind) {
+    case 'village':
+      ctx.beginPath(); ctx.moveTo(-r * 0.62, 0.05 * r); ctx.lineTo(0, -r * 0.62); ctx.lineTo(r * 0.62, 0.05 * r); ctx.closePath(); ctx.fill();
+      ctx.fillRect(-r * 0.42, 0.05 * r, r * 0.84, r * 0.5);
+      ctx.fillStyle = 'rgba(8,10,22,0.85)'; ctx.fillRect(-r * 0.13, r * 0.22, r * 0.26, r * 0.33);
+      break;
+    case 'castle':
+      ctx.fillRect(-r * 0.5, -r * 0.15, r * 1.0, r * 0.68);
+      ctx.fillRect(-r * 0.5, -r * 0.42, r * 0.26, r * 0.3);
+      ctx.fillRect(-r * 0.13, -r * 0.42, r * 0.26, r * 0.3);
+      ctx.fillRect(r * 0.24, -r * 0.42, r * 0.26, r * 0.3);
+      ctx.fillStyle = 'rgba(8,10,22,0.85)'; ctx.fillRect(-r * 0.12, r * 0.12, r * 0.24, r * 0.41);
+      break;
+    case 'portal':
+      ctx.lineWidth = Math.max(1.2, r * 0.26); ctx.strokeStyle = ctx.fillStyle;
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.46, 0.4, Math.PI * 1.75); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.14, 0, Math.PI * 2); ctx.fill();
+      break;
+    case 'boss':
+      ctx.beginPath(); ctx.arc(0, -r * 0.1, r * 0.48, 0, Math.PI * 2); ctx.fill();
+      ctx.fillRect(-r * 0.28, r * 0.2, r * 0.56, r * 0.3);
+      ctx.fillStyle = 'rgba(8,10,22,0.9)';
+      ctx.beginPath(); ctx.arc(-r * 0.2, -r * 0.12, r * 0.13, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(r * 0.2, -r * 0.12, r * 0.13, 0, Math.PI * 2); ctx.fill();
+      ctx.fillRect(-r * 0.1, r * 0.28, r * 0.06, r * 0.18); ctx.fillRect(r * 0.04, r * 0.28, r * 0.06, r * 0.18);
+      break;
+    case 'dungeon':
+      ctx.save(); ctx.rotate(Math.PI / 4);
+      ctx.lineWidth = Math.max(1.2, r * 0.2); ctx.strokeStyle = ctx.fillStyle;
+      ctx.strokeRect(-r * 0.42, -r * 0.42, r * 0.84, r * 0.84);
+      ctx.fillRect(-r * 0.16, -r * 0.16, r * 0.32, r * 0.32);
+      ctx.restore();
+      break;
+    case 'sanctuary':
+      ctx.fillRect(-r * 0.16, -r * 0.55, r * 0.32, r * 1.1);
+      ctx.fillRect(-r * 0.55, -r * 0.16, r * 1.1, r * 0.32);
+      break;
+    case 'tower':
+      ctx.beginPath(); ctx.moveTo(-r * 0.5, -r * 0.2); ctx.lineTo(0, -r * 0.68); ctx.lineTo(r * 0.5, -r * 0.2); ctx.closePath(); ctx.fill();
+      ctx.fillRect(-r * 0.34, -r * 0.2, r * 0.68, r * 0.72);
+      ctx.fillStyle = 'rgba(8,10,22,0.85)'; ctx.fillRect(-r * 0.1, r * 0.05, r * 0.2, r * 0.3);
+      break;
+    case 'board':
+      ctx.fillRect(-r * 0.42, -r * 0.52, r * 0.84, r * 1.04);
+      ctx.fillStyle = 'rgba(8,10,22,0.85)';
+      ctx.fillRect(-r * 0.26, -r * 0.3, r * 0.52, r * 0.12);
+      ctx.fillRect(-r * 0.26, -r * 0.02, r * 0.52, r * 0.12);
+      ctx.fillRect(-r * 0.26, r * 0.26, r * 0.34, r * 0.12);
+      break;
+    case 'chest':
+      ctx.fillRect(-r * 0.55, -r * 0.05, r * 1.1, r * 0.55);
+      ctx.beginPath(); ctx.arc(0, -r * 0.05, r * 0.55, Math.PI, 0); ctx.fill();
+      ctx.fillStyle = 'rgba(8,10,22,0.9)';
+      ctx.fillRect(-r * 0.55, -r * 0.12, r * 1.1, r * 0.14);
+      ctx.fillRect(-r * 0.1, -r * 0.02, r * 0.2, r * 0.24);
+      break;
+    case 'exit':
+      ctx.lineWidth = Math.max(1.2, r * 0.24); ctx.strokeStyle = ctx.fillStyle;
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.46, 0.5, Math.PI * 1.9); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(r * 0.02, -r * 0.28); ctx.lineTo(r * 0.34, 0); ctx.lineTo(r * 0.02, r * 0.28); ctx.closePath(); ctx.fill();
+      break;
+    default:
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.4, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawMinimapBadge(ctx, kind, x, y, r, color, alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(x, y);
+  ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = 4;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(8,10,22,0.86)'; ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 1.3; ctx.strokeStyle = color; ctx.stroke();
+  ctx.fillStyle = color;
+  drawMinimapGlyph(ctx, kind, r * 0.82);
+  ctx.restore();
+}
+
+// Plan du donjon : salle, piliers, sortie, coffre
+function drawDungeonMinimap(ctx, game, p, cx, cy, rad, scale) {
+  const w = game.world;
+  const dc = w.dungeonCenter || { x: p.position.x, z: p.position.z };
+  const toPx = (x, z) => [cx + (x - p.position.x) * scale, cy + (z - p.position.z) * scale];
+  const bg = ctx.createRadialGradient(cx, cy, 6, cx, cy, rad);
+  bg.addColorStop(0, '#241d38'); bg.addColorStop(1, '#0a0c18');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, cx * 2, cy * 2);
+  const [rx, ry] = toPx(dc.x - 23, dc.z - 23);
+  const rw = 46 * scale;
+  ctx.fillStyle = 'rgba(58,50,82,0.94)';
+  ctx.fillRect(rx, ry, rw, rw);
+  // dallage
+  ctx.strokeStyle = 'rgba(255,255,255,0.055)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let gx = -18; gx <= 18; gx += 6) {
+    let [x0, y0] = toPx(dc.x + gx, dc.z - 23), [x1, y1] = toPx(dc.x + gx, dc.z + 23);
+    ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+    [x0, y0] = toPx(dc.x - 23, dc.z + gx); [x1, y1] = toPx(dc.x + 23, dc.z + gx);
+    ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+  }
+  ctx.stroke();
+  // murs
+  ctx.strokeStyle = '#8a80b0'; ctx.lineWidth = 3;
+  ctx.strokeRect(rx, ry, rw, rw);
+  ctx.strokeStyle = 'rgba(8,10,22,0.9)'; ctx.lineWidth = 1;
+  ctx.strokeRect(rx - 2, ry - 2, rw + 4, rw + 4);
+  // piliers
+  for (const [px, pz] of [[-13, -10], [13, -10], [-13, 10], [13, 10]]) {
+    const [x, y] = toPx(dc.x + px, dc.z + pz);
+    ctx.fillStyle = '#6a6288'; ctx.strokeStyle = '#14101f'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  // sortie et coffre du donjon
+  for (const it of w.dungeonInteractables || []) {
+    const [x, y] = toPx(it.x, it.z);
+    if (it.type === 'dungeon_exit') drawMinimapBadge(ctx, 'exit', x, y, 7, '#7fe0ff');
+    else if (it.type === 'chest' && !it.opened) drawMinimapBadge(ctx, 'chest', x, y, 6.5, '#ffd27a');
+  }
+}
+
+export function drawMinimap(canvas, game) {
+  const p = game.player;
+  if (!p) return;
+  // rendu net sur écrans haute densité
+  const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+  const target = Math.round(MM_SIZE * dpr);
+  if (canvas.width !== target || canvas.height !== target) { canvas.width = target; canvas.height = target; }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const s = canvas.width / MM_SIZE;
+  ctx.setTransform(s, 0, 0, s, 0, 0);
+  const w = MM_SIZE, h = MM_SIZE;
+  const cx = w / 2, cy = h / 2, rad = w / 2 - 3;
+  const time = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+  const world = game.world;
+  const inDungeon = !!world.inDungeon;
+  const regionId = inDungeon ? (world.regionId || 'aetheria') : world.getRegionId(p.position.x, p.position.z);
+  const scale = inDungeon ? 2.0 : regionId === 'astral' ? 1.8 : 1.15; // px par mètre
+  const toPx = (x, z) => [cx + (x - p.position.x) * scale, cy + (z - p.position.z) * scale];
+  const inCircle = (dx, dy, m = 4) => dx * dx + dy * dy < (rad - m) * (rad - m);
+
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.clip();
+
+  const drawVignette = () => {
+    const vg = ctx.createRadialGradient(cx, cy, rad * 0.55, cx, cy, rad);
+    vg.addColorStop(0, 'rgba(4,6,14,0)'); vg.addColorStop(1, 'rgba(4,6,14,0.5)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, w, h);
+  };
+
+  if (inDungeon) {
+    drawDungeonMinimap(ctx, game, p, cx, cy, rad, scale);
+    drawVignette();
+  } else {
+    // terrain réel autour du joueur (tuile en cache)
+    ctx.fillStyle = '#0a0e1c'; ctx.fillRect(0, 0, w, h);
+    const tx = Math.round(p.position.x / MM_TILE_SNAP) * MM_TILE_SNAP;
+    const tz = Math.round(p.position.z / MM_TILE_SNAP) * MM_TILE_SNAP;
+    const tile = getMinimapTile(tx, tz);
+    const tileScreen = MM_TILE_M * scale;
+    const [txp, typ] = toPx(tx, tz);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(tile, txp - tileScreen / 2, typ - tileScreen / 2, tileScreen, tileScreen);
+    // teinte de nuit
+    if (world.isNight && world.isNight()) { ctx.fillStyle = 'rgba(8,14,40,0.28)'; ctx.fillRect(0, 0, w, h); }
+    // anneaux de portée (25 m et 50 m)
+    ctx.strokeStyle = 'rgba(255,255,255,0.09)'; ctx.lineWidth = 1;
+    for (const m of [25, 50]) { ctx.beginPath(); ctx.arc(cx, cy, m * scale, 0, Math.PI * 2); ctx.stroke(); }
+    drawVignette();
+
+    // points d'intérêt
+    for (const poi of POI_MARKERS) {
+      const [px, py] = toPx(poi.x, poi.z);
+      if (!inCircle(px - cx, py - cy, 8)) continue;
+      drawMinimapBadge(ctx, poi.kind, px, py, 7.5, MM_COLORS[poi.kind] || '#ffd27a');
+    }
+    // objets interactifs proches : coffres, sanctuaires, tours, tableaux, donjons et antres sans POI
+    for (const it of world.interactables || []) {
+      if (it.disabled) continue;
+      let kind = null, r = 6;
+      if (it.type === 'chest') { if (it.opened) continue; kind = 'chest'; r = 5.5; }
+      else if (it.type === 'sanctuary') { kind = 'sanctuary'; r = 6.5; }
+      else if (it.type === 'tower') { kind = 'tower'; r = 6.5; }
+      else if (it.type === 'board') { kind = 'board'; r = 5.5; }
+      else if (it.type === 'dungeon') { kind = 'dungeon'; r = 7; }
+      else if (it.type === 'boss_lair') { kind = 'boss'; r = 7; }
+      else if (it.type === 'portal_astral') { kind = 'portal'; r = 7; }
+      if (!kind) continue;
+      if (POI_MARKERS.some(m => m.kind === kind && Math.hypot(m.x - it.x, m.z - it.z) < 8)) continue;
+      const [px, py] = toPx(it.x, it.z);
+      if (!inCircle(px - cx, py - cy, 8)) continue;
+      drawMinimapBadge(ctx, kind, px, py, r, MM_COLORS[kind] || '#ffd27a');
+    }
+    // PNJ
+    if (game.quests) {
+      for (const n of game.quests.npcs) {
+        const [px, py] = toPx(n.x, n.z);
+        if (!inCircle(px - cx, py - cy, 6)) continue;
+        ctx.beginPath(); ctx.arc(px, py, 2.4, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffe8a0'; ctx.strokeStyle = 'rgba(8,10,22,0.9)'; ctx.lineWidth = 1.2; ctx.fill(); ctx.stroke();
+      }
+    }
+  }
+
+  // ennemis (monde et donjon)
   if (game.enemies) {
     for (const e of game.enemies.enemies) {
       if (!e.alive) continue;
-      const [px, py] = toPx(e.position.x, e.position.z);
-      if (!inCircle(px - cx, py - cy)) continue;
-      ctx.beginPath(); ctx.arc(px, py, e.bossDef ? 4.5 : 2.5, 0, Math.PI * 2);
-      ctx.fillStyle = e.bossDef ? '#ffb545' : '#ff5a5a'; ctx.fill();
+      let [px, py] = toPx(e.position.x, e.position.z);
+      const dx = px - cx, dy = py - cy, d = Math.hypot(dx, dy);
+      const isBoss = !!e.bossDef || !!e.isDungeonBoss;
+      if (d > rad - 8) {
+        if (!isBoss || d > rad * 2.2) continue;
+        px = cx + dx / d * (rad - 9); py = cy + dy / d * (rad - 9);
+      }
+      if (isBoss) {
+        const pulse = 0.5 + 0.5 * Math.sin(time * 4);
+        ctx.beginPath(); ctx.arc(px, py, 9 + pulse * 2.5, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255,181,69,${0.25 + pulse * 0.35})`; ctx.lineWidth = 1.6; ctx.stroke();
+        drawMinimapBadge(ctx, 'boss', px, py, 7.5, '#ffb545');
+      } else {
+        const r = e.isSummon ? 2 : 2.7;
+        ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fillStyle = e.aggro ? '#ff4a4a' : '#ff7a6a';
+        ctx.strokeStyle = 'rgba(8,10,22,0.85)'; ctx.lineWidth = 1.2; ctx.fill(); ctx.stroke();
+        if (e.aggro) {
+          ctx.beginPath(); ctx.arc(px, py, r + 2.2, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255,90,90,0.5)'; ctx.lineWidth = 1; ctx.stroke();
+        }
+      }
     }
   }
-  // marqueurs de quête
-  if (game.quests) {
-    for (const m of game.quests.getQuestMarkers()) {
+
+  // marqueurs de quête (monde uniquement)
+  if (!inDungeon && game.quests) {
+    const clampedKeys = new Set();
+    const prio = (k) => k === 'quest' ? 3 : k === 'portal' ? 2 : k === 'side' ? 1 : 0;
+    const markers = game.quests.getQuestMarkers().slice().sort((a, b) => prio(a.kind) - prio(b.kind));
+    for (const m of markers) {
       if (m.astral && regionId !== 'astral') continue;
       const wx = m.astral ? 1600 : m.x, wz = m.astral ? 1600 : m.z;
       let [px, py] = toPx(wx, wz);
-      const dx = px - cx, dy = py - cy;
-      const d = Math.hypot(dx, dy);
-      if (d > rad - 10) { px = cx + dx / d * (rad - 10); py = cy + dy / d * (rad - 10); }
-      ctx.save(); ctx.translate(px, py); ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = m.kind === 'quest' ? '#ffd27a' : m.kind === 'npc' ? '#8fe08a' : '#7fd8ff';
-      ctx.strokeStyle = '#0a0c18'; ctx.lineWidth = 2;
-      ctx.fillRect(-4.5, -4.5, 9, 9); ctx.strokeRect(-4.5, -4.5, 9, 9);
+      const dx = px - cx, dy = py - cy, d = Math.hypot(dx, dy);
+      const clamped = d > rad - 12;
+      // les PNJ hors de portée ne sont pas épinglés sur le bord (trop nombreux)
+      if (clamped && m.kind === 'npc') continue;
+      if (clamped) {
+        px = cx + dx / d * (rad - 12); py = cy + dy / d * (rad - 12);
+        const key = Math.round(px) + ',' + Math.round(py);
+        if (clampedKeys.has(key)) continue;
+        clampedKeys.add(key);
+      }
+      const col = m.kind === 'quest' ? '#ffd27a' : m.kind === 'npc' ? '#8fe08a' : m.kind === 'portal' ? '#b08aff' : '#7fd8ff';
+      const pulse = 0.5 + 0.5 * Math.sin(time * 3.2);
+      const ds = m.kind === 'npc' ? 3.8 : 4.6;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.beginPath(); ctx.arc(0, 0, (m.kind === 'npc' ? 5.5 : 7) + pulse * 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = col; ctx.globalAlpha = 0.16 + pulse * 0.12; ctx.fill(); ctx.globalAlpha = 1;
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = col; ctx.strokeStyle = '#0a0c18'; ctx.lineWidth = 2;
+      ctx.fillRect(-ds, -ds, ds * 2, ds * 2); ctx.strokeRect(-ds, -ds, ds * 2, ds * 2);
       ctx.restore();
+      if (clamped) {
+        const ang = Math.atan2(dy, dx);
+        ctx.save();
+        ctx.translate(cx + Math.cos(ang) * (rad - 4), cy + Math.sin(ang) * (rad - 4));
+        ctx.rotate(ang);
+        ctx.beginPath(); ctx.moveTo(4, 0); ctx.lineTo(-3, -3.4); ctx.lineTo(-3, 3.4); ctx.closePath();
+        ctx.fillStyle = col; ctx.strokeStyle = '#0a0c18'; ctx.lineWidth = 1.2; ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
     }
   }
-  // joueur (flèche au centre — le nord de la carte suit le monde)
+
+  // cône de vision (direction de la caméra)
+  const cam = game.camera;
+  if (cam && cam.position) {
+    const cdx = p.position.x - cam.position.x, cdz = p.position.z - cam.position.z;
+    if (Math.hypot(cdx, cdz) > 0.05) {
+      const ang = Math.atan2(cdz, cdx);
+      const half = 0.66, coneR = rad * 0.66;
+      const cg = ctx.createRadialGradient(cx, cy, 2, cx, cy, coneR);
+      cg.addColorStop(0, 'rgba(140,210,255,0.42)'); cg.addColorStop(1, 'rgba(140,210,255,0)');
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, coneR, ang - half, ang + half); ctx.closePath();
+      ctx.fillStyle = cg; ctx.fill();
+    }
+  }
+  // anneau pulsé du joueur
+  ctx.beginPath(); ctx.arc(cx, cy, 11 + Math.sin(time * 3) * 1.4, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(127,216,255,0.45)'; ctx.lineWidth = 1.4; ctx.stroke();
+  // flèche du joueur (le nord de la carte suit le monde)
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(-p.facing + Math.PI);
-  ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(5.5, 6); ctx.lineTo(0, 3); ctx.lineTo(-5.5, 6); ctx.closePath();
+  ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 4;
+  ctx.beginPath(); ctx.moveTo(0, -8.5); ctx.lineTo(6, 6.5); ctx.lineTo(0, 3.4); ctx.lineTo(-6, 6.5); ctx.closePath();
   ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#3a7aff'; ctx.lineWidth = 2; ctx.fill(); ctx.stroke();
   ctx.restore();
+
+  // boussole : graduations et points cardinaux
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (let i = 0; i < 24; i++) {
+    const a = i * Math.PI / 12;
+    const major = i % 6 === 0, mid = i % 3 === 0;
+    const r0 = rad - (major ? 7 : mid ? 5 : 3.5), r1 = rad - 1.5;
+    ctx.beginPath(); ctx.moveTo(Math.sin(a) * r0, -Math.cos(a) * r0); ctx.lineTo(Math.sin(a) * r1, -Math.cos(a) * r1);
+    ctx.strokeStyle = major ? 'rgba(255,224,150,0.9)' : 'rgba(255,255,255,0.35)'; ctx.lineWidth = major ? 1.6 : 1; ctx.stroke();
+  }
+  ctx.font = 'bold 9px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const [ch, a, col] of [['N', 0, '#ffe08a'], ['E', Math.PI / 2, '#f0f0ff'], ['S', Math.PI, '#f0f0ff'], ['O', Math.PI * 1.5, '#f0f0ff']]) {
+    const rr = rad - 13;
+    ctx.save(); ctx.translate(Math.sin(a) * rr, -Math.cos(a) * rr);
+    ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(6,8,18,0.9)'; ctx.strokeText(ch, 0, 0.5);
+    ctx.fillStyle = col; ctx.fillText(ch, 0, 0.5);
+    ctx.restore();
+  }
   ctx.restore();
-  // anneau
-  ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(216,180,90,0.85)'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.restore(); // fin du clip circulaire
+
+  // anneau extérieur doré + reflet
   ctx.beginPath(); ctx.arc(cx, cy, rad + 1.5, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(10,12,24,0.9)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = 'rgba(6,8,18,0.95)'; ctx.lineWidth = 4; ctx.stroke();
+  const ring = ctx.createLinearGradient(cx - rad, cy - rad, cx + rad, cy + rad);
+  ring.addColorStop(0, '#f3d98a'); ring.addColorStop(0.45, '#b98f3e'); ring.addColorStop(1, '#6e5220');
+  ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+  ctx.strokeStyle = ring; ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, rad - 5, -2.55, -1.35);
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.stroke();
+  ctx.lineCap = 'butt';
 }
